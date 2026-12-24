@@ -53,17 +53,20 @@ jobs:
           npx tsc --noEmit
           npx vite build --mode electron
 
-      - name: Install Capacitor CLI & Android platform (CI-only, keeps package.json clean)
+      - name: Build Capacitor Android project in isolated directory
         run: |
-          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-
-      - name: Generate Capacitor config & Android project
-        run: |
+          CAP_DIR="${RUNNER_TEMP}/cap-app"
+          rm -rf "${CAP_DIR}"
+          mkdir -p "${CAP_DIR}"
+          cp -r dist-electron/renderer "${CAP_DIR}/www"
+          cd "${CAP_DIR}"
+          npm init -y > /dev/null
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           cat > capacitor.config.json <<'EOF'
           {
             "appId": "io.livingworld.simulator",
             "appName": "Living Fantasy World Simulator",
-            "webDir": "dist-electron/renderer",
+            "webDir": "www",
             "server": {
               "androidScheme": "https"
             },
@@ -73,12 +76,8 @@ jobs:
             }
           }
           EOF
-          rm -rf android
           npx cap add android
           npx cap sync android
-
-      - name: Ensure WebGL / Hardware Acceleration enabled in AndroidManifest
-        run: |
           python3 - <<'PY'
           from pathlib import Path
           manifest = Path("android/app/src/main/AndroidManifest.xml")
@@ -89,15 +88,16 @@ jobs:
           PY
 
       - name: Build debug APK with Gradle
-        working-directory: android
         run: |
+          CAP_DIR="${RUNNER_TEMP}/cap-app"
+          cd "${CAP_DIR}/android"
           echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Rename APK for download
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk Living-Fantasy-World-Simulator-debug.apk
+          cp "${RUNNER_TEMP}/cap-app/android/app/build/outputs/apk/debug/app-debug.apk" Living-Fantasy-World-Simulator-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
