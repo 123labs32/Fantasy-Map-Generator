@@ -2,14 +2,17 @@ import { DEFAULT_PEOPLES } from "@/data/sim/peoples";
 import { bakeGlobeDataTexture, seasonName } from "@/model/sim/globe-physics";
 import type { SimMode, SimSpeed } from "@/model/sim/sim-types";
 import type { SimHistoryPoint, SimWorldSnapshot, SimWorldSummary } from "@/model/sim/sim-world";
-import { type GlobeOverlayMode, LivingGlobeRenderer } from "@/renderers/globe-living-renderer";
+import {
+  type GlobeArc,
+  type GlobeBeacon,
+  type GlobeOverlayMode,
+  LivingGlobeRenderer
+} from "@/renderers/globe-living-renderer";
 import { toast } from "@/ui/toasts";
 import { findEl } from "@/utils/node-utils";
 import type { SimOverlayArrays, SimWorkerIn, SimWorkerOut } from "@/workers/sim-protocol";
 
 const ROOT_ID = "livingGlobeRoot";
-const TEX_W = 512;
-const TEX_H = 256;
 
 const PEOPLE_RGB: Record<number, [number, number, number]> = {
   1: [92, 138, 214], // Men
@@ -36,37 +39,50 @@ let overlayMode: GlobeOverlayMode = "none";
 let filterText = "";
 let selectedCell = 0;
 let selectedLatLon = { lat: 0, lon: 0 };
+let texW = 512;
+let texH = 256;
+let isCompact = false;
 let cellLookup: Int32Array | null = null;
 let overlayRGBA: Uint8Array | null = null;
-let drawerOpen = true;
+let drawerOpen = false;
 let autoRotate = true;
-let clouds = 0.62;
+let clouds = 0.56;
 let atmosphere = 1.15;
-let relief = 0.048;
+let relief = 0.052;
+let lastArcKey = "";
 
 function send(msg: SimWorkerIn): void {
   worker?.postMessage(msg);
 }
 
-/** Build a fast pixel -> pack cell lookup raster once per globe session (wraps longitude cleanly) */
+function mapToLatLon(x: number, y: number): { lat: number; lon: number } {
+  const mw = Math.max(1, options.map.graph.width);
+  const mh = Math.max(1, options.map.graph.height);
+  return {
+    lon: (x / mw) * 360 - 180,
+    lat: 90 - (y / mh) * 180
+  };
+}
+
+/** Build a fast pixel -> pack cell lookup raster once per globe session */
 function buildCellLookup(): Int32Array {
-  const out = new Int32Array(TEX_W * TEX_H);
+  const out = new Int32Array(texW * texH);
   const points = pack.cells.p;
   const mw = Math.max(1, options.map.graph.width);
   const mh = Math.max(1, options.map.graph.height);
-  const gxCount = 64;
-  const gyCount = 32;
+  const gxCount = isCompact ? 32 : 64;
+  const gyCount = isCompact ? 16 : 32;
   const buckets: number[][] = Array.from({ length: gxCount * gyCount }, () => []);
   for (let i = 0; i < points.length; i++) {
     const gx = Math.max(0, Math.min(gxCount - 1, Math.floor((points[i][0] / mw) * gxCount)));
     const gy = Math.max(0, Math.min(gyCount - 1, Math.floor((points[i][1] / mh) * gyCount)));
     buckets[gy * gxCount + gx].push(i);
   }
-  for (let y = 0; y < TEX_H; y++) {
-    const my = ((y + 0.5) / TEX_H) * mh;
+  for (let y = 0; y < texH; y++) {
+    const my = ((y + 0.5) / texH) * mh;
     const gy0 = Math.max(0, Math.min(gyCount - 1, Math.floor((my / mh) * gyCount)));
-    for (let x = 0; x < TEX_W; x++) {
-      const mx = ((x + 0.5) / TEX_W) * mw;
+    for (let x = 0; x < texW; x++) {
+      const mx = ((x + 0.5) / texW) * mw;
       const gx0 = Math.max(0, Math.min(gxCount - 1, Math.floor((mx / mw) * gxCount)));
       let best = 0;
       let bestD2 = Infinity;
@@ -91,10 +107,68 @@ function buildCellLookup(): Int32Array {
         }
         if (bestD2 < Infinity && r >= 1) break;
       }
-      out[y * TEX_W + x] = best;
+      out[y * texW + x] = best;
     }
   }
   return out;
+}
+
+/** Update live 3D capital beacons and great-circle trade/war arcs only when realm war state changes */
+function syncBeaconsAndArcs(s: SimWorldSummary): void {
+  if (!globe) return;
+  const warKey = s.topRealms.map(r => `${r.id}:${r.atWar ? 1 : 0}`).join(",");
+  if (warKey === lastArcKey) return;
+  lastArcKey = warKey;
+
+  const warByState = new Map<number, boolean>();
+  for (const r of s.topRealms) warByState.set(r.id, r.atWar);
+
+  const capitals = pack.burgs.filter(b => b?.i && !b.removed && b.capital).slice(0, 28);
+  const beacons: GlobeBeacon[] = [];
+  const capCoords: Array<{ state: number; lat: number; lon: number; war: boolean }> = [];
+
+  for (const b of capitals) {
+    const ll = mapToLatLon(b.x, b.y);
+    const war = warByState.get(b.state ?? 0) ?? false;
+    capCoords.push({ state: b.state ?? 0, lat: ll.lat, lon: ll.lon, war });
+    beacons.push({
+      lat: ll.lat,
+      lon: ll.lon,
+      color: war ? 0xff4c3b : 0xffd166,
+      scale: war ? 1.35 : 0.95
+    });
+  }
+  globe.setBeacons(beacons);
+
+  const arcs: GlobeArc[] = [];
+  for (let i = 0; i < capCoords.length; i++) {
+    const a = capCoords[i];
+    // Connect each capital to its nearest neighbor (trade) and next warring capital (conflict)
+    let bestIdx = -1;
+    let bestD2 = Infinity;
+    for (let j = 0; j < capCoords.length; j++) {
+      if (i === j) continue;
+      const b = capCoords[j];
+      const d2 = (a.lat - b.lat) ** 2 + (a.lon - b.lon) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = j;
+      }
+    }
+    if (bestIdx >= 0 && arcs.length < 24) {
+      const b = capCoords[bestIdx];
+      const isWar = a.war && b.war;
+      arcs.push({
+        fromLat: a.lat,
+        fromLon: a.lon,
+        toLat: b.lat,
+        toLon: b.lon,
+        color: isWar ? 0xff4433 : 0x58c4ff,
+        war: isWar
+      });
+    }
+  }
+  globe.setArcs(arcs);
 }
 
 function paintOverlay(arrays: SimOverlayArrays): void {
@@ -173,6 +247,7 @@ function initWorker(): void {
     if ("summary" in msg && msg.summary) {
       summary = msg.summary;
       globe?.setSolarTime(summary.dayOfYear, (summary.dayOfYear * 0.7) % 24);
+      syncBeaconsAndArcs(summary);
       renderHud();
       send({ type: "overlay" });
     }
@@ -224,6 +299,8 @@ function initWorker(): void {
       settlements
     }
   });
+  // Start the living world immediately at 1× so history unfolds on open
+  send({ type: "setSpeed", speed: 1 });
 }
 
 function downloadSnapshot(snap: SimWorldSnapshot): void {
@@ -262,14 +339,14 @@ function importSnapshot(): void {
 function renderChart(history: readonly SimHistoryPoint[]): string {
   if (history.length < 2) return `<div style="opacity:.6;font-size:10px">Advance a few years for trends…</div>`;
   const w = 260;
-  const h = 52;
+  const h = 48;
   const maxPop = Math.max(1, ...history.map(p => p.totalPop));
   const maxR = Math.max(1, ...history.map(p => p.livingRealms));
   const line = (fn: (p: SimHistoryPoint) => number, max: number) =>
     history
       .map((p, i) => `${((i / (history.length - 1)) * w).toFixed(1)},${(h - (fn(p) / max) * (h - 6) - 3).toFixed(1)}`)
       .join(" ");
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;background:rgba(0,0,0,.35);border-radius:6px">
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;background:rgba(0,0,0,.38);border-radius:6px">
     <polyline fill="none" stroke="#5ed493" stroke-width="1.5" points="${line(p => p.totalPop, maxPop)}" />
     <polyline fill="none" stroke="#6db3ff" stroke-width="1.5" points="${line(p => p.livingRealms, maxR)}" />
   </svg>`;
@@ -278,73 +355,91 @@ function renderChart(history: readonly SimHistoryPoint[]): string {
 function renderHud(): void {
   const hud = findEl("lgHudLayer");
   if (!hud || !summary) return;
+  // Preserve focus when user is typing inside chronicle filter input
+  const active = document.activeElement as HTMLInputElement | null;
+  const keepFilterFocus = active?.dataset?.role === "filter";
+  const caret = keepFilterFocus ? active.selectionStart : null;
+
   const s = summary;
   const season = seasonName(s.dayOfYear);
   const events = s.recentEvents.filter(
     e => !filterText || e.text.toLowerCase().includes(filterText) || e.kind.toLowerCase().includes(filterText)
   );
+  const latestEvent = s.recentEvents[s.recentEvents.length - 1];
   const peopleList = DEFAULT_PEOPLES.filter(p => p.category !== "rare_individual")
     .slice(0, 6)
     .map(p => p.plural)
     .join(", ");
 
+  const drawerStyle = isCompact
+    ? "position:fixed;left:8px;right:8px;bottom:68px;max-height:52vh;z-index:25;padding:10px;display:flex;flex-direction:column;gap:8px;overflow:auto;font-size:11px"
+    : "position:fixed;top:64px;right:12px;bottom:14px;width:300px;z-index:25;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;font-size:11px";
+
   hud.innerHTML = /* html */ `
-    <div style="position:fixed;top:12px;left:12px;right:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;pointer-events:none;z-index:20">
-      <div class="lg-glass" style="pointer-events:auto;display:flex;align-items:center;gap:10px;padding:8px 14px">
-        <strong style="font-size:14px;letter-spacing:.3px">🌍 ${options.map.lore?.name || "Living World"}</strong>
-        <span style="opacity:.85">Yr <b>${s.year}</b> · ${season} (d${s.dayOfYear})</span>
+    <div style="position:fixed;top:8px;left:8px;right:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;pointer-events:none;z-index:20">
+      <div class="lg-glass" style="pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 10px;max-width:100%;overflow-x:auto">
+        <strong style="font-size:13px;white-space:nowrap">🌍 ${isCompact ? `Yr ${s.year}` : `${options.map.lore?.name || "Living World"} · Yr ${s.year}`}</strong>
+        <span style="opacity:.8;font-size:11px;white-space:nowrap">${season}${isCompact ? "" : ` (d${s.dayOfYear})`}</span>
         <span style="display:flex;gap:3px">
-          ${([0, 1, 5, 20, 100] as SimSpeed[])
+          ${([0, 1, 5, 20] as SimSpeed[])
             .map(
               sp =>
                 `<button class="lg-btn ${s.speed === sp ? "lg-active" : ""}" data-speed="${sp}">${sp === 0 ? "❚❚" : `${sp}×`}</button>`
             )
             .join("")}
-          <button class="lg-btn" data-step="30">+1m</button>
           <button class="lg-btn" data-step="365">+1y</button>
-          <button class="lg-btn" data-step="3650">+10y</button>
+          ${isCompact ? "" : `<button class="lg-btn" data-step="3650">+10y</button>`}
         </span>
       </div>
 
-      <div class="lg-glass" style="pointer-events:auto;display:flex;align-items:center;gap:4px;padding:6px 10px;margin-left:auto">
-        ${(["observer", "sandbox", "ruler"] as SimMode[])
-          .map(m => `<button class="lg-btn ${s.mode === m ? "lg-active" : ""}" data-mode="${m}">${m}</button>`)
-          .join("")}
-        <button class="lg-btn" data-action="drawer">${drawerOpen ? "Hide Panel" : "Inspector"}</button>
-        <button class="lg-btn" data-action="close" style="background:rgba(200,60,60,.45)">Exit Globe</button>
+      <div class="lg-glass" style="pointer-events:auto;display:flex;align-items:center;gap:4px;padding:5px 8px;margin-left:auto">
+        <button class="lg-btn ${drawerOpen ? "lg-active" : ""}" data-action="drawer">${drawerOpen ? "Hide" : "Info"}</button>
+        <button class="lg-btn" data-action="close" style="background:rgba(200,60,60,.55)">Exit</button>
       </div>
     </div>
 
-    <div class="lg-glass" style="position:fixed;bottom:14px;left:14px;z-index:20;display:flex;flex-direction:column;gap:6px;padding:10px 12px;max-width:440px">
-      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
-        <span style="font-size:11px;opacity:.7;margin-right:2px">Layer:</span>
+    ${latestEvent ? `<div class="lg-ticker"><b>Yr ${latestEvent.year}:</b> ${latestEvent.text}</div>` : ""}
+
+    <div class="lg-glass" style="position:fixed;bottom:8px;left:8px;${isCompact ? "right:8px;" : "max-width:520px;"}z-index:20;display:flex;flex-direction:column;gap:5px;padding:7px 9px">
+      <div style="display:flex;gap:4px;overflow-x:auto;align-items:center">
         ${(
           [
-            ["none", "Realistic"],
+            ["none", "Earth"],
             ["race", "Peoples"],
-            ["resources", "Resources"],
+            ["resources", "Soil"],
             ["war", "War"],
             ["plague", "Blight"],
-            ["population", "Night Lights"]
+            ["population", "Lights"]
           ] as [GlobeOverlayMode, string][]
         )
           .map(
             ([id, label]) =>
-              `<button class="lg-btn ${overlayMode === id ? "lg-active" : ""}" data-overlay="${id}">${label}</button>`
+              `<button class="lg-btn ${overlayMode === id ? "lg-active" : ""}" data-overlay="${id}" style="white-space:nowrap">${label}</button>`
           )
           .join("")}
+        <button class="lg-btn ${autoRotate ? "lg-active" : ""}" data-action="spin" style="white-space:nowrap">Spin</button>
       </div>
-      <div style="display:flex;gap:10px;align-items:center;font-size:11px;flex-wrap:wrap">
-        <label>Clouds <input type="range" data-slider="clouds" min="0" max="1" step="0.02" value="${clouds}" style="width:68px" /></label>
-        <label>Atmo <input type="range" data-slider="atmo" min="0" max="2" step="0.05" value="${atmosphere}" style="width:68px" /></label>
-        <label>Relief <input type="range" data-slider="relief" min="0" max="0.1" step="0.005" value="${relief}" style="width:68px" /></label>
-        <button class="lg-btn ${autoRotate ? "lg-active" : ""}" data-action="spin">Spin</button>
-      </div>
+      ${
+        isCompact
+          ? ""
+          : `<div style="display:flex;gap:10px;align-items:center;font-size:11px;flex-wrap:wrap">
+              <label>Clouds <input type="range" data-slider="clouds" min="0" max="1" step="0.02" value="${clouds}" style="width:68px" /></label>
+              <label>Atmo <input type="range" data-slider="atmo" min="0" max="2" step="0.05" value="${atmosphere}" style="width:68px" /></label>
+              <label>Relief <input type="range" data-slider="relief" min="0" max="0.1" step="0.005" value="${relief}" style="width:68px" /></label>
+            </div>`
+      }
     </div>
 
     ${
       drawerOpen
-        ? `<div class="lg-glass" style="position:fixed;top:64px;right:14px;bottom:14px;width:300px;z-index:20;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;font-size:11px">
+        ? `<div class="lg-glass" style="${drawerStyle}">
+          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+            <span style="opacity:.75">Mode:</span>
+            ${(["observer", "sandbox", "ruler"] as SimMode[])
+              .map(m => `<button class="lg-btn ${s.mode === m ? "lg-active" : ""}" data-mode="${m}">${m}</button>`)
+              .join("")}
+          </div>
+
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;background:rgba(255,255,255,.06);padding:6px;border-radius:6px">
             <div>Population: <b>${s.totalPop}</b></div>
             <div>Realms: <b>${s.livingRealms}/${s.totalRealms}</b></div>
@@ -381,7 +476,7 @@ function renderHud(): void {
 
           <div>
             <div style="font-weight:600;margin-bottom:3px">Realms & "Why did they do that?"</div>
-            <div style="display:flex;flex-direction:column;gap:4px;max-height:160px;overflow:auto">
+            <div style="display:flex;flex-direction:column;gap:4px;max-height:140px;overflow:auto">
               ${s.topRealms
                 .map(
                   r => `<div style="background:rgba(255,255,255,.06);padding:5px;border-radius:4px">
@@ -393,12 +488,12 @@ function renderHud(): void {
             </div>
           </div>
 
-          <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-height:90px">
+          <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-height:80px">
             <div style="display:flex;gap:4px;align-items:center">
               <b>Chronicle</b>
-              <input data-role="filter" placeholder="Filter…" value="${filterText}" style="flex:1;font-size:10px;padding:2px 5px;background:rgba(0,0,0,.4);color:#fff;border:1px solid #fff3;border-radius:4px" />
+              <input data-role="filter" placeholder="Filter…" value="${filterText}" style="flex:1;font-size:10px;padding:2px 5px;background:rgba(0,0,0,.45);color:#fff;border:1px solid #fff3;border-radius:4px" />
             </div>
-            <div style="overflow:auto;background:rgba(0,0,0,.35);padding:5px;border-radius:5px;max-height:140px">
+            <div style="overflow:auto;background:rgba(0,0,0,.38);padding:5px;border-radius:5px;max-height:130px">
               ${events.map(e => `<div><b>Yr ${e.year}</b> [${e.kind}] ${e.text}</div>`).join("") || "<i>No events yet</i>"}
             </div>
           </div>
@@ -411,6 +506,14 @@ function renderHud(): void {
         : ""
     }
   `;
+
+  if (keepFilterFocus) {
+    const input = hud.querySelector<HTMLInputElement>('input[data-role="filter"]');
+    if (input) {
+      input.focus();
+      if (caret !== null) input.setSelectionRange(caret, caret);
+    }
+  }
 }
 
 function wireHud(hud: HTMLElement): void {
@@ -473,6 +576,7 @@ function close(): void {
   cellLookup = null;
   overlayRGBA = null;
   summary = null;
+  lastArcKey = "";
 }
 
 function open(): void {
@@ -482,16 +586,23 @@ function open(): void {
     return;
   }
 
+  isCompact = window.innerWidth < 820 || window.matchMedia?.("(pointer: coarse)").matches;
+  texW = isCompact ? 256 : 512;
+  texH = isCompact ? 128 : 256;
+  drawerOpen = !isCompact;
+  lastArcKey = "";
+
   root = document.createElement("div");
   root.id = ROOT_ID;
   root.style.cssText =
     "position:fixed;inset:0;z-index:900;background:#02040a;color:#eef3ff;font-family:system-ui,sans-serif";
   root.innerHTML = /* html */ `
     <style>
-      .lg-glass { background: rgba(10, 16, 28, 0.72); backdrop-filter: blur(12px); border: 1px solid rgba(160, 200, 255, 0.22); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.45); }
-      .lg-btn { background: rgba(255,255,255,0.08); color: #eef3ff; border: 1px solid rgba(255,255,255,0.18); border-radius: 5px; padding: 3px 7px; font-size: 11px; cursor: pointer; }
+      .lg-glass { background: rgba(10, 16, 28, 0.88); ${isCompact ? "" : "backdrop-filter: blur(10px);"} border: 1px solid rgba(160, 200, 255, 0.24); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
+      .lg-btn { background: rgba(255,255,255,0.09); color: #eef3ff; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: ${isCompact ? "5px 9px" : "3px 7px"}; font-size: ${isCompact ? "12px" : "11px"}; cursor: pointer; touch-action: manipulation; }
       .lg-btn:hover { background: rgba(110,175,255,0.28); }
-      .lg-btn.lg-active { background: rgba(74, 144, 255, 0.55); border-color: rgba(140, 200, 255, 0.7); font-weight: 600; }
+      .lg-btn.lg-active { background: rgba(74, 144, 255, 0.62); border-color: rgba(140, 200, 255, 0.8); font-weight: 600; }
+      .lg-ticker { position:fixed; top:${isCompact ? "52px" : "56px"}; left:50%; transform:translateX(-50%); max-width:92vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:rgba(8,14,24,0.82); border:1px solid rgba(255,209,102,0.35); color:#ffe7a8; padding:4px 12px; border-radius:999px; font-size:11px; z-index:19; pointer-events:none; }
     </style>
     <canvas id="lgCanvas" style="position:fixed;inset:0;width:100%;height:100%;display:block"></canvas>
     <div id="lgHudLayer"></div>
@@ -511,10 +622,10 @@ function open(): void {
   }
 
   cellLookup = buildCellLookup();
-  overlayRGBA = new Uint8Array(TEX_W * TEX_H * 4);
+  overlayRGBA = new Uint8Array(texW * texH * 4);
   const terrainRGBA = bakeGlobeDataTexture(
-    TEX_W,
-    TEX_H,
+    texW,
+    texH,
     options.map.graph.width,
     options.map.graph.height,
     pack.cells.h,
@@ -524,15 +635,15 @@ function open(): void {
   );
 
   globe = new LivingGlobeRenderer(canvas, {
-    dataWidth: TEX_W,
-    dataHeight: TEX_H,
+    dataWidth: texW,
+    dataHeight: texH,
     terrainRGBA,
     onClick: hit => {
       selectedLatLon = { lat: hit.lat, lon: hit.lon };
       if (cellLookup) {
-        const px = Math.max(0, Math.min(TEX_W - 1, Math.floor(hit.u * TEX_W)));
-        const py = Math.max(0, Math.min(TEX_H - 1, Math.floor((1 - hit.v) * TEX_H)));
-        selectedCell = cellLookup[py * TEX_W + px];
+        const px = Math.max(0, Math.min(texW - 1, Math.floor(hit.u * texW)));
+        const py = Math.max(0, Math.min(texH - 1, Math.floor((1 - hit.v) * texH)));
+        selectedCell = cellLookup[py * texW + px];
       }
       renderHud();
     }

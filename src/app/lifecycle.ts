@@ -5,6 +5,7 @@ import { hideLoading, showLoading } from "@/app/loading";
 import { setSeed } from "@/app/seed";
 import { initShell, warnIfServerless } from "@/app/shell";
 import { Controllers } from "@/controllers";
+import { QuickBar } from "@/controllers/sim/quick-bar";
 import { getPointsNumber } from "@/data/graph-density";
 import { Routes } from "@/model/economy/routes-generator";
 import { GenerationPipeline } from "@/model/generation-pipeline";
@@ -64,6 +65,7 @@ export async function boot(): Promise<void> {
     }
   }
 
+  QuickBar.mount();
   initiateAutosave();
 }
 
