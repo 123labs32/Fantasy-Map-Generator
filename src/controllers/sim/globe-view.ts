@@ -346,9 +346,9 @@ function renderChart(history: readonly SimHistoryPoint[]): string {
     history
       .map((p, i) => `${((i / (history.length - 1)) * w).toFixed(1)},${(h - (fn(p) / max) * (h - 6) - 3).toFixed(1)}`)
       .join(" ");
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;background:rgba(0,0,0,.38);border-radius:6px">
-    <polyline fill="none" stroke="#5ed493" stroke-width="1.5" points="${line(p => p.totalPop, maxPop)}" />
-    <polyline fill="none" stroke="#6db3ff" stroke-width="1.5" points="${line(p => p.livingRealms, maxR)}" />
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;background:rgba(0,0,0,.05);border:1px solid var(--dark-solid,#5d4651)">
+    <polyline fill="none" stroke="#2c7a4b" stroke-width="1.5" points="${line(p => p.totalPop, maxPop)}" />
+    <polyline fill="none" stroke="#2b5fa8" stroke-width="1.5" points="${line(p => p.livingRealms, maxR)}" />
   </svg>`;
 }
 
@@ -372,19 +372,19 @@ function renderHud(): void {
     .join(", ");
 
   const drawerStyle = isCompact
-    ? "position:fixed;left:8px;right:8px;bottom:68px;max-height:52vh;z-index:25;padding:10px;display:flex;flex-direction:column;gap:8px;overflow:auto;font-size:11px"
-    : "position:fixed;top:64px;right:12px;bottom:14px;width:300px;z-index:25;padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto;font-size:11px";
+    ? "position:fixed;left:6px;right:6px;bottom:52px;max-height:52vh;z-index:25;display:flex;flex-direction:column;overflow:hidden;font-size:11px"
+    : "position:fixed;top:48px;right:8px;bottom:8px;width:290px;z-index:25;display:flex;flex-direction:column;overflow:hidden;font-size:11px";
 
   hud.innerHTML = /* html */ `
-    <div style="position:fixed;top:8px;left:8px;right:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;pointer-events:none;z-index:20">
-      <div class="lg-glass" style="pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 10px;max-width:100%;overflow-x:auto">
-        <strong style="font-size:13px;white-space:nowrap">🌍 ${isCompact ? `Yr ${s.year}` : `${options.map.lore?.name || "Living World"} · Yr ${s.year}`}</strong>
-        <span style="opacity:.8;font-size:11px;white-space:nowrap">${season}${isCompact ? "" : ` (d${s.dayOfYear})`}</span>
-        <span style="display:flex;gap:3px">
+    <div style="position:fixed;top:6px;left:6px;right:6px;display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;pointer-events:none;z-index:20">
+      <div class="lg-panel" style="pointer-events:auto;display:flex;align-items:center;gap:8px;padding:3px 8px;max-width:100%;overflow-x:auto">
+        <strong style="white-space:nowrap">${isCompact ? `Yr ${s.year}` : `${options.map.lore?.name || "Living World"} — Yr ${s.year}`}</strong>
+        <span style="opacity:.78;white-space:nowrap">${season}${isCompact ? "" : ` (d${s.dayOfYear})`}</span>
+        <span style="display:flex;gap:2px">
           ${([0, 1, 5, 20] as SimSpeed[])
             .map(
               sp =>
-                `<button class="lg-btn ${s.speed === sp ? "lg-active" : ""}" data-speed="${sp}">${sp === 0 ? "❚❚" : `${sp}×`}</button>`
+                `<button class="lg-btn ${s.speed === sp ? "lg-active" : ""}" data-speed="${sp}">${sp === 0 ? "Pause" : `${sp}×`}</button>`
             )
             .join("")}
           <button class="lg-btn" data-step="365">+1y</button>
@@ -392,16 +392,16 @@ function renderHud(): void {
         </span>
       </div>
 
-      <div class="lg-glass" style="pointer-events:auto;display:flex;align-items:center;gap:4px;padding:5px 8px;margin-left:auto">
+      <div class="lg-panel" style="pointer-events:auto;display:flex;align-items:center;gap:2px;padding:3px;margin-left:auto">
         <button class="lg-btn ${drawerOpen ? "lg-active" : ""}" data-action="drawer">${drawerOpen ? "Hide" : "Info"}</button>
-        <button class="lg-btn" data-action="close" style="background:rgba(200,60,60,.55)">Exit</button>
+        <button class="lg-btn" data-action="close">Exit</button>
       </div>
     </div>
 
     ${latestEvent ? `<div class="lg-ticker"><b>Yr ${latestEvent.year}:</b> ${latestEvent.text}</div>` : ""}
 
-    <div class="lg-glass" style="position:fixed;bottom:8px;left:8px;${isCompact ? "right:8px;" : "max-width:520px;"}z-index:20;display:flex;flex-direction:column;gap:5px;padding:7px 9px">
-      <div style="display:flex;gap:4px;overflow-x:auto;align-items:center">
+    <div class="lg-panel" style="position:fixed;bottom:6px;left:6px;${isCompact ? "right:6px;" : "max-width:540px;"}z-index:20;display:flex;flex-direction:column;gap:4px;padding:4px 6px">
+      <div style="display:flex;gap:2px;overflow-x:auto;align-items:center">
         ${(
           [
             ["none", "Earth"],
@@ -432,75 +432,78 @@ function renderHud(): void {
 
     ${
       drawerOpen
-        ? `<div class="lg-glass" style="${drawerStyle}">
-          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
-            <span style="opacity:.75">Mode:</span>
-            ${(["observer", "sandbox", "ruler"] as SimMode[])
-              .map(m => `<button class="lg-btn ${s.mode === m ? "lg-active" : ""}" data-mode="${m}">${m}</button>`)
-              .join("")}
-          </div>
-
-          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px;background:rgba(255,255,255,.06);padding:6px;border-radius:6px">
-            <div>Population: <b>${s.totalPop}</b></div>
-            <div>Realms: <b>${s.livingRealms}/${s.totalRealms}</b></div>
-            <div>Active Wars: <b>${s.atWarCount}</b></div>
-            <div>Avg Tech: <b>${s.avgTech}</b></div>
-            <div>Blight Cells: <b>${s.activeBlightCells}</b></div>
-            <div>Monsters: <b>${s.monsters}</b></div>
-            <div>Artifacts: <b>${s.artifacts}</b></div>
-            <div>Quests: <b>${s.quests}</b></div>
-          </div>
-
-          <div style="background:rgba(255,255,255,.05);padding:6px;border-radius:6px">
-            <div style="font-weight:600">Selected Region</div>
-            <div>Lat ${selectedLatLon.lat.toFixed(1)}°, Lon ${selectedLatLon.lon.toFixed(1)}° · Cell #${selectedCell}</div>
-            <div style="opacity:.7">Elev: ${pack.cells.h[selectedCell] ?? 0} · Peoples: ${peopleList}…</div>
-          </div>
-
-          <div>
-            <div style="font-weight:600;margin-bottom:3px">God Tools (targets selected cell)</div>
-            <div style="display:flex;gap:3px;flex-wrap:wrap">
-              <button class="lg-btn" data-god="wildfire">Fire</button>
-              <button class="lg-btn" data-god="drought">Drought</button>
-              <button class="lg-btn" data-god="flood">Flood</button>
-              <button class="lg-btn" data-god="quake">Quake</button>
-              <button class="lg-btn" data-god="volcano">Volcano</button>
-              <button class="lg-btn" data-god="blight">Blight</button>
-              <button class="lg-btn" data-god="dragon">Dragon</button>
-              <button class="lg-btn" data-god="sloth_wraith">Wraith</button>
-              <button class="lg-btn" data-god="quest">Quest</button>
-            </div>
-          </div>
-
-          ${renderChart(s.history)}
-
-          <div>
-            <div style="font-weight:600;margin-bottom:3px">Realms & "Why did they do that?"</div>
-            <div style="display:flex;flex-direction:column;gap:4px;max-height:140px;overflow:auto">
-              ${s.topRealms
-                .map(
-                  r => `<div style="background:rgba(255,255,255,.06);padding:5px;border-radius:4px">
-                    <div><b>${r.name}</b> · <i>${r.stance}</i> · ${r.cells}c · T${r.techLevel}${r.atWar ? " ⚔" : ""}</div>
-                    <div style="font-size:10px;opacity:.78">${r.decision}</div>
-                  </div>`
-                )
+        ? `<div class="lg-panel" style="${drawerStyle}">
+          <div class="lg-titlebar">World Inspector</div>
+          <div style="padding:8px;display:flex;flex-direction:column;gap:8px;overflow:auto;flex:1">
+            <div style="display:flex;gap:2px;align-items:center;flex-wrap:wrap">
+              <span style="margin-right:4px">Mode:</span>
+              ${(["observer", "sandbox", "ruler"] as SimMode[])
+                .map(m => `<button class="lg-btn ${s.mode === m ? "lg-active" : ""}" data-mode="${m}">${m}</button>`)
                 .join("")}
             </div>
-          </div>
 
-          <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-height:80px">
-            <div style="display:flex;gap:4px;align-items:center">
-              <b>Chronicle</b>
-              <input data-role="filter" placeholder="Filter…" value="${filterText}" style="flex:1;font-size:10px;padding:2px 5px;background:rgba(0,0,0,.45);color:#fff;border:1px solid #fff3;border-radius:4px" />
+            <div class="lg-box" style="display:grid;grid-template-columns:repeat(2,1fr);gap:3px 6px">
+              <div>Population: <b>${s.totalPop}</b></div>
+              <div>Realms: <b>${s.livingRealms}/${s.totalRealms}</b></div>
+              <div>Active Wars: <b>${s.atWarCount}</b></div>
+              <div>Avg Tech: <b>${s.avgTech}</b></div>
+              <div>Blight Cells: <b>${s.activeBlightCells}</b></div>
+              <div>Monsters: <b>${s.monsters}</b></div>
+              <div>Artifacts: <b>${s.artifacts}</b></div>
+              <div>Quests: <b>${s.quests}</b></div>
             </div>
-            <div style="overflow:auto;background:rgba(0,0,0,.38);padding:5px;border-radius:5px;max-height:130px">
-              ${events.map(e => `<div><b>Yr ${e.year}</b> [${e.kind}] ${e.text}</div>`).join("") || "<i>No events yet</i>"}
-            </div>
-          </div>
 
-          <div style="display:flex;gap:4px">
-            <button class="lg-btn" data-action="export" style="flex:1">Export .sim</button>
-            <button class="lg-btn" data-action="import" style="flex:1">Import .sim</button>
+            <div class="lg-box">
+              <div style="font-weight:bold;margin-bottom:2px">Selected Region</div>
+              <div>Lat ${selectedLatLon.lat.toFixed(1)}°, Lon ${selectedLatLon.lon.toFixed(1)}° · Cell #${selectedCell}</div>
+              <div style="opacity:.75">Elev: ${pack.cells.h[selectedCell] ?? 0} · ${peopleList}</div>
+            </div>
+
+            <div>
+              <div style="font-weight:bold;margin-bottom:3px">God Tools</div>
+              <div style="display:flex;gap:2px;flex-wrap:wrap">
+                <button class="lg-btn" data-god="wildfire">Fire</button>
+                <button class="lg-btn" data-god="drought">Drought</button>
+                <button class="lg-btn" data-god="flood">Flood</button>
+                <button class="lg-btn" data-god="quake">Quake</button>
+                <button class="lg-btn" data-god="volcano">Volcano</button>
+                <button class="lg-btn" data-god="blight">Blight</button>
+                <button class="lg-btn" data-god="dragon">Dragon</button>
+                <button class="lg-btn" data-god="sloth_wraith">Wraith</button>
+                <button class="lg-btn" data-god="quest">Quest</button>
+              </div>
+            </div>
+
+            ${renderChart(s.history)}
+
+            <div>
+              <div style="font-weight:bold;margin-bottom:3px">Realms</div>
+              <div style="display:flex;flex-direction:column;gap:3px;max-height:130px;overflow:auto">
+                ${s.topRealms
+                  .map(
+                    r => `<div class="lg-box">
+                      <div><b>${r.name}</b> · <i>${r.stance}</i> · ${r.cells}c · T${r.techLevel}${r.atWar ? " [War]" : ""}</div>
+                      <div style="font-size:10px;opacity:.8">${r.decision}</div>
+                    </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:3px;flex:1;min-height:80px">
+              <div style="display:flex;gap:4px;align-items:center">
+                <b>Chronicle</b>
+                <input data-role="filter" placeholder="Filter..." value="${filterText}" style="flex:1;font-size:11px;padding:2px 4px" />
+              </div>
+              <div class="lg-box" style="overflow:auto;max-height:120px">
+                ${events.map(e => `<div><b>Yr ${e.year}</b> [${e.kind}] ${e.text}</div>`).join("") || "<i>No events yet</i>"}
+              </div>
+            </div>
+
+            <div style="display:flex;gap:4px">
+              <button class="lg-btn" data-action="export" style="flex:1">Export .sim</button>
+              <button class="lg-btn" data-action="import" style="flex:1">Import .sim</button>
+            </div>
           </div>
         </div>`
         : ""
@@ -595,14 +598,16 @@ function open(): void {
   root = document.createElement("div");
   root.id = ROOT_ID;
   root.style.cssText =
-    "position:fixed;inset:0;z-index:900;background:#02040a;color:#eef3ff;font-family:system-ui,sans-serif";
+    "position:fixed;inset:0;z-index:900;background:#02040a;color:#333333;font-family:var(--sans-serif,Helvetica,Arial,sans-serif)";
   root.innerHTML = /* html */ `
     <style>
-      .lg-glass { background: rgba(10, 16, 28, 0.88); ${isCompact ? "" : "backdrop-filter: blur(10px);"} border: 1px solid rgba(160, 200, 255, 0.24); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
-      .lg-btn { background: rgba(255,255,255,0.09); color: #eef3ff; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: ${isCompact ? "5px 9px" : "3px 7px"}; font-size: ${isCompact ? "12px" : "11px"}; cursor: pointer; touch-action: manipulation; }
-      .lg-btn:hover { background: rgba(110,175,255,0.28); }
-      .lg-btn.lg-active { background: rgba(74, 144, 255, 0.62); border-color: rgba(140, 200, 255, 0.8); font-weight: 600; }
-      .lg-ticker { position:fixed; top:${isCompact ? "52px" : "56px"}; left:50%; transform:translateX(-50%); max-width:92vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:rgba(8,14,24,0.82); border:1px solid rgba(255,209,102,0.35); color:#ffe7a8; padding:4px 12px; border-radius:999px; font-size:11px; z-index:19; pointer-events:none; }
+      .lg-panel { background-color: var(--bg-dialogs, #ffffff); color: #333333; border: 1px solid var(--dark-solid, #5d4651); font-family: var(--sans-serif, Helvetica, Arial, sans-serif); font-size: 12px; }
+      .lg-titlebar { padding: 4px 8px; background: var(--header, #5d4651); color: #ffffff; font-weight: bold; font-size: 12px; border-bottom: 1px solid var(--dark-solid, #5d4651); }
+      .lg-box { background-color: var(--bg-main, #f6f6f6); border: 1px solid rgba(0,0,0,0.18); padding: 4px 6px; }
+      .lg-btn { background-color: var(--bg-main, #f6f6f6); color: #333333; border: 1px solid var(--dark-solid, #5d4651); border-radius: 0; padding: ${isCompact ? "4px 8px" : "2px 6px"}; font-family: inherit; font-size: ${isCompact ? "12px" : "11px"}; cursor: pointer; touch-action: manipulation; }
+      .lg-btn:hover { background-color: var(--header-active, #5d4651); color: #ffffff; }
+      .lg-btn.lg-active { background-color: var(--header, #5d4651); color: #ffffff; font-weight: bold; }
+      .lg-ticker { position:fixed; top:${isCompact ? "42px" : "40px"}; left:50%; transform:translateX(-50%); max-width:92vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background-color: var(--bg-dialogs, #ffffff); border:1px solid var(--dark-solid, #5d4651); color:#333333; padding:2px 8px; font-size:11px; z-index:19; pointer-events:none; }
     </style>
     <canvas id="lgCanvas" style="position:fixed;inset:0;width:100%;height:100%;display:block"></canvas>
     <div id="lgHudLayer"></div>

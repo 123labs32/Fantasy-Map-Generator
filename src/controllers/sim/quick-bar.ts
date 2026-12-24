@@ -17,41 +17,42 @@ function injectStyles(): void {
   style.textContent = /* css */ `
     #${BAR_ID} {
       position: fixed;
-      bottom: max(12px, env(safe-area-inset-bottom));
+      bottom: max(6px, env(safe-area-inset-bottom));
       left: 50%;
       transform: translateX(-50%);
       z-index: 45;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 8px;
-      background: rgba(12, 18, 30, 0.9);
-      border: 1px solid rgba(130, 185, 255, 0.35);
-      border-radius: 999px;
-      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
-      font-family: system-ui, sans-serif;
-      max-width: 96vw;
+      display: inline-flex;
+      align-items: stretch;
+      background-color: var(--bg-dialogs, #ffffff);
+      border: 1px solid var(--dark-solid, #5d4651);
+      font-family: var(--sans-serif, Helvetica, Arial, sans-serif);
+      font-size: 12px;
+      user-select: none;
     }
     #${BAR_ID} button {
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.08);
-      color: #eef4ff;
-      border-radius: 999px;
-      padding: 7px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
+      border: none;
+      border-right: 1px solid var(--dark-solid, #5d4651);
+      border-radius: 0;
+      background-color: var(--bg-main, #f6f6f6);
+      color: #333333;
+      padding: 5px 12px;
+      font-family: inherit;
+      font-size: 1em;
+      font-weight: bold;
       white-space: nowrap;
+      cursor: pointer;
       touch-action: manipulation;
     }
-    #${BAR_ID} button.lw-primary {
-      background: linear-gradient(135deg, #2563eb, #0ea5e9);
-      border-color: rgba(180, 225, 255, 0.65);
+    #${BAR_ID} button:last-child {
+      border-right: none;
     }
-    #${BAR_ID} button.lw-fast-on {
-      background: rgba(245, 158, 11, 0.32);
-      border-color: rgba(251, 191, 36, 0.7);
-      color: #fde68a;
+    #${BAR_ID} button:hover {
+      background-color: var(--header-active, #5d4651);
+      color: #ffffff;
+    }
+    #${BAR_ID} button.lw-active {
+      background-color: var(--header, #5d4651);
+      color: #ffffff;
     }
     /* Fast Mode: strip expensive SVG filters that stall mobile WebViews */
     html.${FAST_CLASS} #map g,
@@ -73,12 +74,12 @@ function setFastMode(enabled: boolean): void {
   document.documentElement.classList.toggle(FAST_CLASS, enabled);
   const btn = findEl("lwQuickFast");
   if (btn) {
-    btn.classList.toggle("lw-fast-on", enabled);
-    btn.textContent = enabled ? "⚡ Fast: ON" : "⚡ Fast";
+    btn.classList.toggle("lw-active", enabled);
+    btn.textContent = enabled ? "Fast: On" : "Fast";
   }
 }
 
-/** Mount the floating Living World / 3D Globe quick-launch pill on app startup */
+/** Mount a native-themed toolbar for Globe, Living World Sim, and Fast Mode */
 function mount(): void {
   if (findEl(BAR_ID)) return;
   injectStyles();
@@ -88,9 +89,9 @@ function mount(): void {
   bar.setAttribute("role", "toolbar");
   bar.setAttribute("aria-label", "Living Fantasy World Simulator");
   bar.innerHTML = /* html */ `
-    <button id="lwQuickGlobe" class="lw-primary" type="button">🌍 3D Globe</button>
-    <button id="lwQuickSim" type="button">👑 Living World</button>
-    <button id="lwQuickFast" type="button">⚡ Fast</button>
+    <button id="lwQuickGlobe" type="button">Globe</button>
+    <button id="lwQuickSim" type="button">Living World</button>
+    <button id="lwQuickFast" type="button">Fast</button>
   `;
   document.body.appendChild(bar);
 
