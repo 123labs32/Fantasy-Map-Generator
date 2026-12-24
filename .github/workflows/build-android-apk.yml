@@ -7,7 +7,7 @@ on:
       - feat/living-world-sim
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -105,3 +105,20 @@ jobs:
           name: Living-Fantasy-World-Simulator-APK
           path: Living-Fantasy-World-Simulator-debug.apk
           retention-days: 30
+
+      - name: Publish direct APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="living-world-apk-latest"
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release upload "${TAG}" Living-Fantasy-World-Simulator-debug.apk --clobber
+            gh release edit "${TAG}" --target "${GITHUB_SHA}" \
+              --notes "Latest Android debug APK built from \`${GITHUB_REF_NAME}\` (\`${GITHUB_SHA::7}\`). Tap the \`.apk\` file below to download directly on Android — no unzipping needed. Enable *Install unknown apps* if prompted."
+          else
+            gh release create "${TAG}" Living-Fantasy-World-Simulator-debug.apk \
+              --target "${GITHUB_SHA}" \
+              --title "Living Fantasy World Simulator — Android APK" \
+              --notes "Latest Android debug APK built from \`${GITHUB_REF_NAME}\` (\`${GITHUB_SHA::7}\`). Tap the \`.apk\` file below to download directly on Android — no unzipping needed. Enable *Install unknown apps* if prompted." \
+              --prerelease
+          fi
