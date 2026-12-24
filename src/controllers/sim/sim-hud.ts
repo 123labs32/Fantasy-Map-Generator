@@ -1,19 +1,64 @@
 import type { SimMode, SimSpeed } from "@/model/sim/sim-types";
-import type { SimHistoryPoint, SimWorldSnapshot, SimWorldSummary } from "@/model/sim/sim-world";
+import type { SimHistoryPoint, SimOverlayMode, SimWorldSnapshot, SimWorldSummary } from "@/model/sim/sim-world";
+import { clearSimOverlay, drawSimOverlay } from "@/renderers/draw-sim-overlay";
 import { Dialog } from "@/ui/dialog/dialog";
 import { toast } from "@/ui/toasts";
 import { findEl } from "@/utils/node-utils";
-import type { SimWorkerIn, SimWorkerOut } from "@/workers/sim-protocol";
+import type { SimOverlayArrays, SimWorkerIn, SimWorkerOut } from "@/workers/sim-protocol";
 
 const DIALOG_ID = "livingWorldSimHud";
+const OVERLAY_ID = "simOverlayCanvas";
 
 let worker: Worker | null = null;
 let lastSummary: SimWorldSummary | null = null;
 let rootEl: HTMLElement | null = null;
 let filterText = "";
+let overlayMode: SimOverlayMode = "none";
 
 function send(msg: SimWorkerIn): void {
   worker?.postMessage(msg);
+}
+
+function getOrCreateOverlayCanvas(): HTMLCanvasElement {
+  let canvas = findEl(OVERLAY_ID) as HTMLCanvasElement | null;
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.id = OVERLAY_ID;
+    canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;";
+    document.body.appendChild(canvas);
+  }
+  return canvas;
+}
+
+function removeOverlayCanvas(): void {
+  const canvas = findEl(OVERLAY_ID) as HTMLCanvasElement | null;
+  if (canvas) {
+    clearSimOverlay(canvas);
+    canvas.remove();
+  }
+}
+
+function paintOverlay(arrays: SimOverlayArrays): void {
+  if (overlayMode === "none") {
+    removeOverlayCanvas();
+    return;
+  }
+  const canvas = getOrCreateOverlayCanvas();
+  drawSimOverlay(
+    canvas,
+    {
+      mode: overlayMode,
+      points: pack.cells.p,
+      heights: pack.cells.h,
+      dominantPeople: arrays.dominantPeople,
+      soilFertility: arrays.soilFertility,
+      plagueLoad: arrays.plagueLoad,
+      devastation: arrays.devastation,
+      cellPop: arrays.cellPop
+    },
+    options.map.graph.width,
+    options.map.graph.height
+  );
 }
 
 function ensureWorker(): Worker {
@@ -29,9 +74,14 @@ function ensureWorker(): Worker {
       downloadSnapshot(msg.snapshot);
       return;
     }
+    if (msg.type === "overlay") {
+      paintOverlay(msg.arrays);
+      return;
+    }
     if ("summary" in msg && msg.summary) {
       lastSummary = msg.summary;
       render();
+      if (overlayMode !== "none") send({ type: "overlay" });
     }
   };
   initFromCurrentMap();
@@ -157,7 +207,17 @@ function render(): void {
           .map(m => `<button data-mode="${m}" style="font-weight:${s.mode === m ? 700 : 400}">${m}</button>`)
           .join("")}
         <button data-action="export" style="margin-left:auto">Export .sim</button>
+        <button data-action="import">Import .sim</button>
         <button data-action="reset">Reset</button>
+      </div>
+
+      <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+        <span style="opacity:.75">Overlay:</span>
+        ${(["none", "race", "resources", "war", "plague", "population"] as SimOverlayMode[])
+          .map(
+            om => `<button data-overlay="${om}" style="font-weight:${overlayMode === om ? 700 : 400}">${om}</button>`
+          )
+          .join("")}
       </div>
 
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#0002;padding:6px;border-radius:4px">
@@ -213,6 +273,25 @@ function render(): void {
   `;
 }
 
+function importSnapshot(): void {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,.sim.json";
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as SimWorldSnapshot;
+      if (parsed.version !== 1) return toast("Unsupported .sim snapshot version", "error");
+      send({ type: "restoreWorld", snapshot: parsed });
+      toast("Simulation snapshot restored", "success");
+    } catch {
+      toast("Failed to read .sim snapshot", "error");
+    }
+  };
+  input.click();
+}
+
 function wireEvents(el: HTMLElement): void {
   el.onclick = ev => {
     const btn = (ev.target as HTMLElement).closest("button");
@@ -220,7 +299,13 @@ function wireEvents(el: HTMLElement): void {
     if (btn.dataset.speed !== undefined) send({ type: "setSpeed", speed: Number(btn.dataset.speed) as SimSpeed });
     else if (btn.dataset.step !== undefined) send({ type: "step", days: Number(btn.dataset.step) });
     else if (btn.dataset.mode !== undefined) send({ type: "setMode", mode: btn.dataset.mode as SimMode });
-    else if (btn.dataset.action === "export") send({ type: "worldSnapshot" });
+    else if (btn.dataset.overlay !== undefined) {
+      overlayMode = btn.dataset.overlay as SimOverlayMode;
+      render();
+      if (overlayMode === "none") removeOverlayCanvas();
+      else send({ type: "overlay" });
+    } else if (btn.dataset.action === "export") send({ type: "worldSnapshot" });
+    else if (btn.dataset.action === "import") importSnapshot();
     else if (btn.dataset.action === "reset") initFromCurrentMap();
     else if (btn.dataset.god) {
       const g = btn.dataset.god;
@@ -258,6 +343,8 @@ function open(): void {
     width: "34em",
     onClose: () => {
       send({ type: "setSpeed", speed: 0 });
+      removeOverlayCanvas();
+      overlayMode = "none";
       rootEl = null;
     }
   });

@@ -101,6 +101,19 @@ self.onmessage = (event: MessageEvent<SimWorkerIn>) => {
         if (!world) return post({ type: "error", message: "SimWorld not initialized" });
         post({ type: "summary", summary: world.getSummary() });
         break;
+      case "overlay":
+        if (!world) return post({ type: "error", message: "SimWorld not initialized" });
+        post({
+          type: "overlay",
+          arrays: {
+            dominantPeople: new Uint16Array(world.cells.dominantPeople),
+            soilFertility: new Uint8Array(world.cells.soilFertility),
+            plagueLoad: new Uint8Array(world.cells.plagueLoad),
+            devastation: new Uint8Array(world.cells.devastation),
+            cellPop: new Float32Array(world.demographics.cellPop)
+          }
+        });
+        break;
       case "snapshot": {
         const eng = activeEngine();
         if (!eng) return post({ type: "error", message: "Simulation not initialized" });

@@ -268,6 +268,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     run: () => Controllers.Chronicle.open()
   },
   {
+    id: "openLivingWorldButton",
+    name: t("Living World Simulator"),
+    link: true,
+    aliases: "simulator living world middle-earth dynasties blight ai god tools",
+    run: () => Controllers.SimHud.open()
+  },
+  {
     id: "editNotesButton",
     name: t("Notes Editor"),
     link: true,
