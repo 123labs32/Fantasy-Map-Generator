@@ -1,4 +1,5 @@
 import { DEFAULT_PEOPLES } from "@/data/sim/peoples";
+import { pickDynastyName, pickFounderName, pickHeroName, pickMonsterName } from "@/data/sim/sim-names";
 import { chooseGoal, DecisionInspector } from "./ai/utility-goap";
 import { createDemographicsState, type DemographicsState, tickDemographics } from "./demographics";
 import { emptyStock, type SettlementSim, tickSettlementMonthly } from "./economy-sim";
@@ -74,6 +75,7 @@ export interface SimWorldSummary {
     decision: string;
   }[];
   history: SimHistoryPoint[];
+  overlayVersion: number;
 }
 
 export interface SimWorldSnapshot {
@@ -116,6 +118,7 @@ export class SimWorld {
   private nextIdRef = { value: 100 };
   private quarter = 0;
   private activeBlightCells = 0;
+  private overlayVersion = 1;
   private blightScratch: Uint8Array;
   private demoScratch: Float32Array;
 
@@ -123,7 +126,7 @@ export class SimWorld {
     readonly seed: string,
     readonly geo: WorldGeoInput,
     initialPop: ArrayLike<number>,
-    initialRealms?: { id: number; name: string; cells: number; power?: number }[],
+    initialRealms?: { id: number; name: string; cells: number; power?: number; peopleId?: number }[],
     initialSettlements?: {
       id: number;
       cellId: number;
@@ -140,6 +143,7 @@ export class SimWorld {
       onDaily: (state, _rng, commands) => {
         if (commands.length) {
           for (let i = 0; i < commands.length; i++) this.applyCommand(commands[i]);
+          this.overlayVersion++;
         }
         if (this.quests.length) {
           const questLogs = tickQuests(this.quests, this.realms, this.artifacts, this.cells, 1, this.nextIdRef);
@@ -154,7 +158,9 @@ export class SimWorld {
             this.logEvent(state.day, "build", `Settlement #${s.id} completed ${res.completed[j]}`);
           }
         }
+        const prevBlight = this.activeBlightCells;
         this.activeBlightCells = tickBlightMonthly(this.cells, this.geo, rng, this.blightScratch);
+        if (this.activeBlightCells !== prevBlight || this.activeBlightCells > 0) this.overlayVersion++;
       },
       onQuarterly: (state, rng) => {
         this.quarter = (this.quarter + 1) % 4;
@@ -166,6 +172,7 @@ export class SimWorld {
         }
         if (this.monsters.length) tickMonsters(this.monsters, this.cells, this.geo, this.realms, rng);
         this.runRealmDecisions(state.day);
+        this.overlayVersion++;
       },
       onYearly: (state, rng) => {
         tickDemographics(this.demographics, this.cells, this.geo, rng, this.demoScratch);
@@ -173,31 +180,30 @@ export class SimWorld {
         for (let i = 0; i < realmNotes.length; i++) this.logEvent(state.day, realmNotes[i].kind, realmNotes[i].detail);
         tickDynastiesYearly(this.individuals, this.dynasties, this.realms, state.day, rng, this.nextIdRef);
         this.recordHistoryPoint();
+        this.overlayVersion++;
       }
     });
 
-    // Seed cells & demographics using engine's deterministic state via a temporary SimRng seed
-    const initRng = this.engine.snapshot();
-    void initRng;
     this.cells = createWorldCellsSim(geo, this.makeTempRng("cells"));
     this.demographics = createDemographicsState(this.cells, geo, initialPop, this.makeTempRng("demo"));
 
     // Seed realms & rulers
-    const realmList = initialRealms?.length
-      ? initialRealms
-      : Array.from({ length: 6 }, (_, i) => ({
-          id: i + 1,
-          name: `Realm ${i + 1}`,
-          cells: Math.max(10, Math.floor(geo.heights.length / 10)),
-          power: 45 + i * 5
-        }));
+    const realmList: { id: number; name: string; cells: number; power?: number; peopleId?: number }[] =
+      initialRealms?.length
+        ? initialRealms
+        : Array.from({ length: 6 }, (_, i) => ({
+            id: i + 1,
+            name: `Realm ${i + 1}`,
+            cells: Math.max(10, Math.floor(geo.heights.length / 10)),
+            power: 45 + i * 5
+          }));
 
     for (const r of realmList) {
-      const peopleId = ((r.id - 1) % 4) + 1;
+      const peopleId = r.peopleId ?? ((r.id - 1) % 4) + 1;
       const indId = r.id;
       this.individuals.push({
         id: indId,
-        name: `Founder-${r.id}`,
+        name: pickFounderName(peopleId, r.id),
         peopleId,
         dynastyId: r.id,
         parentId: null,
@@ -210,7 +216,7 @@ export class SimWorld {
       });
       this.dynasties.push({
         id: r.id,
-        name: `House-${r.id}`,
+        name: pickDynastyName(peopleId, r.id),
         founderId: indId,
         peopleId,
         prestige: 10
@@ -336,7 +342,8 @@ export class SimWorld {
           atWar: r.atWarWith.length > 0,
           decision: this.inspector.explainLatest(r.id)
         })),
-      history: this.history
+      history: this.history,
+      overlayVersion: this.overlayVersion
     };
   }
 
@@ -379,6 +386,7 @@ export class SimWorld {
     this.history = structuredClone(snap.history);
     this.nextIdRef.value = snap.nextId;
     this.quarter = snap.quarter;
+    this.overlayVersion++;
   }
 
   private applyCommand(cmd: SimCommand): void {
@@ -402,8 +410,9 @@ export class SimWorld {
         const id = this.nextIdRef.value++;
         const cell = typeof p.cell === "number" ? p.cell : Math.floor(this.cells.count / 2);
         const kind = (p.kind as MonsterSim["kind"]) ?? "dragon";
-        this.monsters.push({ id, name: `${kind}-${id}`, kind, cellId: cell, lairCellId: cell, hp: 100, alive: true });
-        this.logEvent(day, "god", `Spawned ${kind} #${id} at cell #${cell}`);
+        const name = pickMonsterName(kind, id);
+        this.monsters.push({ id, name, kind, cellId: cell, lairCellId: cell, hp: 100, alive: true });
+        this.logEvent(day, "god", `${name} (${kind}) awakened at cell #${cell}`);
         break;
       }
       case "set_stance": {
@@ -419,8 +428,9 @@ export class SimWorld {
         const id = this.nextIdRef.value++;
         const realmId = Number(p.realmId ?? this.realms.find(r => r.alive)?.id ?? 1);
         const gift = (p.gift as QuestSim["gift"]) ?? "artifact";
-        this.quests.push({ id, realmId, heroName: `Hero-${id}`, daysLeft: 180, gift });
-        this.logEvent(day, "quest", `Hero-${id} departed on a quest for realm #${realmId}`);
+        const heroName = pickHeroName(id);
+        this.quests.push({ id, realmId, heroName, daysLeft: 180, gift });
+        this.logEvent(day, "quest", `${heroName} departed on a quest for realm #${realmId}`);
         break;
       }
     }

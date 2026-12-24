@@ -11,8 +11,10 @@ import {
 import { toast } from "@/ui/toasts";
 import { findEl } from "@/utils/node-utils";
 import type { SimOverlayArrays, SimWorkerIn, SimWorkerOut } from "@/workers/sim-protocol";
+import { buildSimWorldInit } from "./sim-init-helper";
 
 const ROOT_ID = "livingGlobeRoot";
+const HUD_THROTTLE_MS = 250;
 
 const PEOPLE_RGB: Record<number, [number, number, number]> = {
   1: [92, 138, 214], // Men
@@ -50,9 +52,35 @@ let clouds = 0.56;
 let atmosphere = 1.15;
 let relief = 0.052;
 let lastArcKey = "";
+let lastOverlayVersion = -1;
+let lastHudRenderAt = 0;
+let hudPendingTimer: ReturnType<typeof setTimeout> | null = null;
 
 function send(msg: SimWorkerIn): void {
   worker?.postMessage(msg);
+}
+
+function scheduleHudRender(force = false): void {
+  const now = performance.now();
+  if (force || now - lastHudRenderAt >= HUD_THROTTLE_MS) {
+    if (hudPendingTimer !== null) {
+      clearTimeout(hudPendingTimer);
+      hudPendingTimer = null;
+    }
+    lastHudRenderAt = now;
+    renderHud();
+    return;
+  }
+  if (hudPendingTimer === null) {
+    hudPendingTimer = setTimeout(
+      () => {
+        hudPendingTimer = null;
+        lastHudRenderAt = performance.now();
+        renderHud();
+      },
+      HUD_THROTTLE_MS - (now - lastHudRenderAt)
+    );
+  }
 }
 
 function mapToLatLon(x: number, y: number): { lat: number; lon: number } {
@@ -64,7 +92,16 @@ function mapToLatLon(x: number, y: number): { lat: number; lon: number } {
   };
 }
 
-/** Build a fast pixel -> pack cell lookup raster once per globe session */
+function sphereDistDeg(aLat: number, aLon: number, bLat: number, bLon: number): number {
+  const dLat = ((bLat - aLat) * Math.PI) / 180;
+  const dLon = ((bLon - aLon) * Math.PI) / 180;
+  const rA = (aLat * Math.PI) / 180;
+  const rB = (bLat * Math.PI) / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rA) * Math.cos(rB) * Math.sin(dLon / 2) ** 2;
+  return 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Build a fast pixel -> pack cell lookup raster once per globe session (antimeridian wrap-safe) */
 function buildCellLookup(): Int32Array {
   const out = new Int32Array(texW * texH);
   const points = pack.cells.p;
@@ -95,7 +132,8 @@ function buildCellLookup(): Int32Array {
             const list = buckets[gy * gxCount + gx];
             for (let k = 0; k < list.length; k++) {
               const id = list[k];
-              const ddx = points[id][0] - mx;
+              const absDx = Math.abs(points[id][0] - mx);
+              const ddx = Math.min(absDx, mw - absDx);
               const ddy = points[id][1] - my;
               const d2 = ddx * ddx + ddy * ddy;
               if (d2 < bestD2) {
@@ -113,7 +151,7 @@ function buildCellLookup(): Int32Array {
   return out;
 }
 
-/** Update live 3D capital beacons and great-circle trade/war arcs only when realm war state changes */
+/** Update live 3D capital beacons and spherical great-circle trade/war arcs only when realm war state changes */
 function syncBeaconsAndArcs(s: SimWorldSummary): void {
   if (!globe) return;
   const warKey = s.topRealms.map(r => `${r.id}:${r.atWar ? 1 : 0}`).join(",");
@@ -143,15 +181,14 @@ function syncBeaconsAndArcs(s: SimWorldSummary): void {
   const arcs: GlobeArc[] = [];
   for (let i = 0; i < capCoords.length; i++) {
     const a = capCoords[i];
-    // Connect each capital to its nearest neighbor (trade) and next warring capital (conflict)
     let bestIdx = -1;
-    let bestD2 = Infinity;
+    let bestDist = Infinity;
     for (let j = 0; j < capCoords.length; j++) {
       if (i === j) continue;
       const b = capCoords[j];
-      const d2 = (a.lat - b.lat) ** 2 + (a.lon - b.lon) ** 2;
-      if (d2 < bestD2) {
-        bestD2 = d2;
+      const d = sphereDistDeg(a.lat, a.lon, b.lat, b.lon);
+      if (d < bestDist) {
+        bestDist = d;
         bestIdx = j;
       }
     }
@@ -229,6 +266,7 @@ function paintOverlay(arrays: SimOverlayArrays): void {
 
 function initWorker(): void {
   worker?.terminate();
+  lastOverlayVersion = -1;
   worker = new Worker(new URL("../../workers/sim.worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<SimWorkerOut>) => {
     const msg = event.data;
@@ -241,64 +279,22 @@ function initWorker(): void {
       return;
     }
     if (msg.type === "overlay") {
+      if (msg.arrays.version !== undefined) lastOverlayVersion = msg.arrays.version;
       paintOverlay(msg.arrays);
       return;
     }
     if ("summary" in msg && msg.summary) {
       summary = msg.summary;
-      globe?.setSolarTime(summary.dayOfYear, (summary.dayOfYear * 0.7) % 24);
+      globe?.setSolarDay(summary.dayOfYear);
       syncBeaconsAndArcs(summary);
-      renderHud();
-      send({ type: "overlay" });
+      scheduleHudRender(msg.type === "ready");
+      if (summary.overlayVersion !== lastOverlayVersion) {
+        send({ type: "overlay" });
+      }
     }
   };
 
-  const cells = pack.cells;
-  const gCells = grid.cells;
-  const count = cells.h.length;
-  const temps = new Array<number>(count);
-  const precs = new Array<number>(count);
-  for (let i = 0; i < count; i++) {
-    const g = cells.g[i] ?? 0;
-    temps[i] = gCells.temp?.[g] ?? 10;
-    precs[i] = gCells.prec?.[g] ?? 10;
-  }
-  const realms = pack.states
-    .filter(s => s?.i && !s.removed)
-    .map(s => ({
-      id: s.i,
-      name: s.name || `State ${s.i}`,
-      cells: s.cells ?? 10,
-      power: Math.max(20, Math.round((s.rural ?? 10) + (s.urban ?? 5) * 2))
-    }));
-  const settlements = pack.burgs
-    .filter(b => b?.i && !b.removed)
-    .slice(0, 80)
-    .map(b => ({
-      id: b.i,
-      cellId: b.cell,
-      stateId: b.state ?? 1,
-      pop: Math.max(0.5, b.population ?? 1),
-      hasPort: Boolean(b.port),
-      hasRiver: (cells.r[b.cell] ?? 0) > 0
-    }));
-
-  send({
-    type: "initWorld",
-    world: {
-      seed: options.map.seed || "living-globe",
-      startYear: options.map.lore?.calendar?.year ?? 1000,
-      heights: Array.from(cells.h),
-      rivers: Array.from(cells.r),
-      flux: Array.from(cells.fl),
-      temps,
-      precs,
-      neighbors: cells.c.map(n => [...n]),
-      initialPop: Array.from(cells.pop),
-      realms,
-      settlements
-    }
-  });
+  send({ type: "initWorld", world: buildSimWorldInit("living-globe") });
   // Start the living world immediately at 1× so history unfolds on open
   send({ type: "setSpeed", speed: 1 });
 }
@@ -355,10 +351,11 @@ function renderChart(history: readonly SimHistoryPoint[]): string {
 function renderHud(): void {
   const hud = findEl("lgHudLayer");
   if (!hud || !summary) return;
-  // Preserve focus when user is typing inside chronicle filter input
   const active = document.activeElement as HTMLInputElement | null;
   const keepFilterFocus = active?.dataset?.role === "filter";
   const caret = keepFilterFocus ? active.selectionStart : null;
+  const prevRealmsScroll = hud.querySelector<HTMLElement>('[data-scroll="realms"]')?.scrollTop ?? 0;
+  const prevChronScroll = hud.querySelector<HTMLElement>('[data-scroll="chronicle"]')?.scrollTop ?? 0;
 
   const s = summary;
   const season = seasonName(s.dayOfYear);
@@ -418,6 +415,7 @@ function renderHud(): void {
           )
           .join("")}
         <button class="lg-btn ${autoRotate ? "lg-active" : ""}" data-action="spin" style="white-space:nowrap">Spin</button>
+        <button class="lg-btn" data-action="resetCam" style="white-space:nowrap">Center</button>
       </div>
       ${
         isCompact
@@ -478,7 +476,7 @@ function renderHud(): void {
 
             <div>
               <div style="font-weight:bold;margin-bottom:3px">Realms</div>
-              <div style="display:flex;flex-direction:column;gap:3px;max-height:130px;overflow:auto">
+              <div data-scroll="realms" style="display:flex;flex-direction:column;gap:3px;max-height:130px;overflow:auto">
                 ${s.topRealms
                   .map(
                     r => `<div class="lg-box">
@@ -495,7 +493,7 @@ function renderHud(): void {
                 <b>Chronicle</b>
                 <input data-role="filter" placeholder="Filter..." value="${filterText}" style="flex:1;font-size:11px;padding:2px 4px" />
               </div>
-              <div class="lg-box" style="overflow:auto;max-height:120px">
+              <div data-scroll="chronicle" class="lg-box" style="overflow:auto;max-height:120px">
                 ${events.map(e => `<div><b>Yr ${e.year}</b> [${e.kind}] ${e.text}</div>`).join("") || "<i>No events yet</i>"}
               </div>
             </div>
@@ -510,6 +508,14 @@ function renderHud(): void {
     }
   `;
 
+  if (prevRealmsScroll) {
+    const rEl = hud.querySelector<HTMLElement>('[data-scroll="realms"]');
+    if (rEl) rEl.scrollTop = prevRealmsScroll;
+  }
+  if (prevChronScroll) {
+    const cEl = hud.querySelector<HTMLElement>('[data-scroll="chronicle"]');
+    if (cEl) cEl.scrollTop = prevChronScroll;
+  }
   if (keepFilterFocus) {
     const input = hud.querySelector<HTMLInputElement>('input[data-role="filter"]');
     if (input) {
@@ -530,14 +536,16 @@ function wireHud(hud: HTMLElement): void {
       overlayMode = btn.dataset.overlay as GlobeOverlayMode;
       globe?.setOverlayMode(overlayMode);
       send({ type: "overlay" });
-      renderHud();
+      scheduleHudRender(true);
     } else if (btn.dataset.action === "drawer") {
       drawerOpen = !drawerOpen;
-      renderHud();
+      scheduleHudRender(true);
     } else if (btn.dataset.action === "spin") {
       autoRotate = !autoRotate;
       globe?.setAutoRotate(autoRotate);
-      renderHud();
+      scheduleHudRender(true);
+    } else if (btn.dataset.action === "resetCam") {
+      globe?.resetCamera();
     } else if (btn.dataset.action === "export") send({ type: "worldSnapshot" });
     else if (btn.dataset.action === "import") importSnapshot();
     else if (btn.dataset.action === "close") close();
@@ -555,7 +563,7 @@ function wireHud(hud: HTMLElement): void {
     const el = ev.target as HTMLInputElement;
     if (el.dataset.role === "filter") {
       filterText = el.value.toLowerCase();
-      renderHud();
+      scheduleHudRender(true);
     } else if (el.dataset.slider === "clouds") {
       clouds = Number(el.value);
       globe?.setCloudsOpacity(clouds);
@@ -570,6 +578,10 @@ function wireHud(hud: HTMLElement): void {
 }
 
 function close(): void {
+  if (hudPendingTimer !== null) {
+    clearTimeout(hudPendingTimer);
+    hudPendingTimer = null;
+  }
   globe?.dispose();
   globe = null;
   worker?.terminate();
@@ -580,6 +592,7 @@ function close(): void {
   overlayRGBA = null;
   summary = null;
   lastArcKey = "";
+  lastOverlayVersion = -1;
 }
 
 function open(): void {

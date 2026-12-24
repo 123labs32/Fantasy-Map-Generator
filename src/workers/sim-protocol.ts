@@ -4,14 +4,14 @@ import type { SimWorldSnapshot, SimWorldSummary } from "@/model/sim/sim-world";
 export interface SimWorkerInitWorld {
   seed: string;
   startYear?: number;
-  heights: number[];
-  rivers: number[];
-  flux: number[];
-  temps: number[];
-  precs: number[];
+  heights: ArrayLike<number>;
+  rivers: ArrayLike<number>;
+  flux: ArrayLike<number>;
+  temps: ArrayLike<number>;
+  precs: ArrayLike<number>;
   neighbors: number[][];
-  initialPop: number[];
-  realms?: { id: number; name: string; cells: number; power?: number }[];
+  initialPop: ArrayLike<number>;
+  realms?: { id: number; name: string; cells: number; power?: number; peopleId?: number }[];
   settlements?: { id: number; cellId: number; stateId: number; pop: number; hasPort?: boolean; hasRiver?: boolean }[];
 }
 
@@ -21,6 +21,7 @@ export interface SimOverlayArrays {
   plagueLoad: Uint8Array;
   devastation: Uint8Array;
   cellPop: Float32Array;
+  version?: number;
 }
 
 export type SimWorkerIn =

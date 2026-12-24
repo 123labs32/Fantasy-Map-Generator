@@ -536,25 +536,38 @@ export class LivingGlobeRenderer {
     }
   }
 
-  /** Render great-circle animated trade routes & war arcs between realms */
+  /** Render true spherical great-circle trade routes & war arcs between realms (antimeridian-safe) */
   setArcs(arcs: readonly GlobeArc[]): void {
     this.clearGroup(this.arcsGroup);
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
+    const u = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    const segments = this.isMobile ? 16 : 24;
     for (const arc of arcs.slice(0, 32)) {
-      latLonToVec3(arc.fromLat, arc.fromLon, 1.018, a);
-      latLonToVec3(arc.toLat, arc.toLon, 1.018, b);
-      const dist = a.distanceTo(b);
-      if (dist < 0.04) continue;
-      const mid = a.clone().add(b).multiplyScalar(0.5);
-      mid.normalize().multiplyScalar(1.03 + Math.min(0.24, dist * 0.22));
-      const curve = new THREE.QuadraticBezierCurve3(a.clone(), mid, b.clone());
-      const pts = curve.getPoints(18);
+      latLonToVec3(arc.fromLat, arc.fromLon, 1, a);
+      latLonToVec3(arc.toLat, arc.toLon, 1, b);
+      const dot = Math.max(-1, Math.min(1, a.dot(b)));
+      const omega = Math.acos(dot);
+      if (omega < 0.03) continue;
+      const sinOmega = Math.sin(omega);
+      const peakLift = Math.min(0.24, omega * 0.14);
+      const pts: THREE.Vector3[] = [];
+      for (let s = 0; s <= segments; s++) {
+        const t = s / segments;
+        const kA = Math.sin((1 - t) * omega) / sinOmega;
+        const kB = Math.sin(t * omega) / sinOmega;
+        u.copy(a).multiplyScalar(kA);
+        v.copy(b).multiplyScalar(kB);
+        const p = u.add(v).normalize();
+        const r = 1.018 + Math.sin(t * Math.PI) * peakLift;
+        pts.push(p.multiplyScalar(r));
+      }
       const geo = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = new THREE.LineBasicMaterial({
         color: arc.color,
         transparent: true,
-        opacity: arc.war ? 0.85 : 0.45
+        opacity: arc.war ? 0.88 : 0.48
       });
       this.arcsGroup.add(new THREE.Line(geo, mat));
     }
@@ -573,6 +586,13 @@ export class LivingGlobeRenderer {
     for (const g of sharedGeos) g.dispose();
   }
 
+  /** Update only seasonal axial tilt / day-of-year without fighting smooth solar rotation */
+  setSolarDay(dayOfYear: number, axialTiltDeg = this.axialTiltDeg): void {
+    this.dayOfYear = dayOfYear;
+    this.axialTiltDeg = axialTiltDeg;
+    this.planetMat.uniforms.uSolarDeclinationRad.value = (solarDeclinationDeg(dayOfYear, axialTiltDeg) * Math.PI) / 180;
+  }
+
   setSolarTime(dayOfYear: number, hourOfDay: number, axialTiltDeg = this.axialTiltDeg): void {
     this.dayOfYear = dayOfYear;
     this.hourOfDay = hourOfDay;
@@ -583,6 +603,12 @@ export class LivingGlobeRenderer {
     this.cloudMat.uniforms.uSunDir.value.copy(this.sunVec);
     this.atmoMat.uniforms.uSunDir.value.copy(this.sunVec);
     this.planetMat.uniforms.uSolarDeclinationRad.value = (solarDeclinationDeg(dayOfYear, axialTiltDeg) * Math.PI) / 180;
+  }
+
+  resetCamera(): void {
+    this.camera.position.set(0, 0.85, this.isMobile ? 3.55 : 3.05);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
   }
 
   setOverlayMode(mode: GlobeOverlayMode): void {

@@ -5,25 +5,73 @@ import { Dialog } from "@/ui/dialog/dialog";
 import { toast } from "@/ui/toasts";
 import { findEl } from "@/utils/node-utils";
 import type { SimOverlayArrays, SimWorkerIn, SimWorkerOut } from "@/workers/sim-protocol";
+import { buildSimWorldInit } from "./sim-init-helper";
 
 const DIALOG_ID = "livingWorldSimHud";
+const OVERLAY_FO_ID = "simOverlayFO";
 const OVERLAY_ID = "simOverlayCanvas";
+const HUD_THROTTLE_MS = 250;
 
 let worker: Worker | null = null;
 let lastSummary: SimWorldSummary | null = null;
 let rootEl: HTMLElement | null = null;
 let filterText = "";
 let overlayMode: SimOverlayMode = "none";
+let lastOverlayVersion = -1;
+let lastRenderAt = 0;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 
 function send(msg: SimWorkerIn): void {
   worker?.postMessage(msg);
 }
 
+function scheduleRender(force = false): void {
+  if (!rootEl) return;
+  const now = performance.now();
+  if (force || now - lastRenderAt >= HUD_THROTTLE_MS) {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+    lastRenderAt = now;
+    render();
+    return;
+  }
+  if (pendingTimer === null) {
+    pendingTimer = setTimeout(
+      () => {
+        pendingTimer = null;
+        lastRenderAt = performance.now();
+        render();
+      },
+      HUD_THROTTLE_MS - (now - lastRenderAt)
+    );
+  }
+}
+
+/** Mount the overlay canvas inside #viewbox via foreignObject so pan/zoom stay 100% locked */
 function getOrCreateOverlayCanvas(): HTMLCanvasElement {
   let canvas = findEl(OVERLAY_ID) as HTMLCanvasElement | null;
-  if (!canvas) {
-    canvas = document.createElement("canvas");
-    canvas.id = OVERLAY_ID;
+  if (canvas) return canvas;
+
+  const w = options.map.graph.width;
+  const h = options.map.graph.height;
+  const viewbox = findEl("viewbox");
+  canvas = document.createElement("canvas");
+  canvas.id = OVERLAY_ID;
+  canvas.style.cssText = "width:100%;height:100%;display:block;pointer-events:none;";
+
+  if (viewbox) {
+    const fo = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+    fo.id = OVERLAY_FO_ID;
+    fo.setAttribute("x", "0");
+    fo.setAttribute("y", "0");
+    fo.setAttribute("width", String(w));
+    fo.setAttribute("height", String(h));
+    fo.style.pointerEvents = "none";
+    fo.appendChild(canvas);
+    viewbox.appendChild(fo);
+  } else {
     canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;";
     document.body.appendChild(canvas);
   }
@@ -36,6 +84,7 @@ function removeOverlayCanvas(): void {
     clearSimOverlay(canvas);
     canvas.remove();
   }
+  findEl(OVERLAY_FO_ID)?.remove();
 }
 
 function paintOverlay(arrays: SimOverlayArrays): void {
@@ -63,6 +112,7 @@ function paintOverlay(arrays: SimOverlayArrays): void {
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  lastOverlayVersion = -1;
   worker = new Worker(new URL("../../workers/sim.worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<SimWorkerOut>) => {
     const msg = event.data;
@@ -75,13 +125,16 @@ function ensureWorker(): Worker {
       return;
     }
     if (msg.type === "overlay") {
+      if (msg.arrays.version !== undefined) lastOverlayVersion = msg.arrays.version;
       paintOverlay(msg.arrays);
       return;
     }
     if ("summary" in msg && msg.summary) {
       lastSummary = msg.summary;
-      render();
-      if (overlayMode !== "none") send({ type: "overlay" });
+      scheduleRender(msg.type === "ready");
+      if (overlayMode !== "none" && msg.summary.overlayVersion !== lastOverlayVersion) {
+        send({ type: "overlay" });
+      }
     }
   };
   initFromCurrentMap();
@@ -89,52 +142,8 @@ function ensureWorker(): Worker {
 }
 
 function initFromCurrentMap(): void {
-  const cells = pack.cells;
-  const gCells = grid.cells;
-  const count = cells.h.length;
-  const temps = new Array<number>(count);
-  const precs = new Array<number>(count);
-  for (let i = 0; i < count; i++) {
-    const g = cells.g[i] ?? 0;
-    temps[i] = gCells.temp?.[g] ?? 10;
-    precs[i] = gCells.prec?.[g] ?? 10;
-  }
-  const realms = pack.states
-    .filter(s => s?.i && !s.removed)
-    .map(s => ({
-      id: s.i,
-      name: s.name || `State ${s.i}`,
-      cells: s.cells ?? 10,
-      power: Math.max(20, Math.round((s.rural ?? 10) + (s.urban ?? 5) * 2))
-    }));
-  const settlements = pack.burgs
-    .filter(b => b?.i && !b.removed)
-    .slice(0, 80)
-    .map(b => ({
-      id: b.i,
-      cellId: b.cell,
-      stateId: b.state ?? 1,
-      pop: Math.max(0.5, b.population ?? 1),
-      hasPort: Boolean(b.port),
-      hasRiver: (cells.r[b.cell] ?? 0) > 0
-    }));
-
-  send({
-    type: "initWorld",
-    world: {
-      seed: options.map.seed || "living-world",
-      startYear: options.map.lore?.calendar?.year ?? 1000,
-      heights: Array.from(cells.h),
-      rivers: Array.from(cells.r),
-      flux: Array.from(cells.fl),
-      temps,
-      precs,
-      neighbors: cells.c.map(n => [...n]),
-      initialPop: Array.from(cells.pop),
-      realms,
-      settlements
-    }
-  });
+  lastOverlayVersion = -1;
+  send({ type: "initWorld", world: buildSimWorldInit("living-world") });
 }
 
 function downloadSnapshot(snap: SimWorldSnapshot): void {
@@ -149,8 +158,9 @@ function downloadSnapshot(snap: SimWorldSnapshot): void {
 }
 
 function renderChart(history: readonly SimHistoryPoint[]): string {
-  if (history.length < 2)
-    return `<div style="opacity:.6;font-size:11px">Run a few years to populate history chart.</div>`;
+  if (history.length < 2) {
+    return `<div style="opacity:.65;font-size:11px">Advance a few years to populate history chart.</div>`;
+  }
   const w = 320;
   const h = 64;
   const maxPop = Math.max(1, ...history.map(p => p.totalPop));
@@ -160,14 +170,14 @@ function renderChart(history: readonly SimHistoryPoint[]): string {
       .map((p, i) => `${((i / (history.length - 1)) * w).toFixed(1)},${(h - (fn(p) / max) * (h - 6) - 3).toFixed(1)}`)
       .join(" ");
 
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;background:#1116;border-radius:4px">
-    <polyline fill="none" stroke="#5ec289" stroke-width="1.5" points="${pts(p => p.totalPop, maxPop)}" />
-    <polyline fill="none" stroke="#6aa5f8" stroke-width="1.5" points="${pts(p => p.livingRealms, maxR)}" />
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;background:rgba(0,0,0,.04);border:1px solid var(--dark-solid,#5d4651)">
+    <polyline fill="none" stroke="#2c7a4b" stroke-width="1.5" points="${pts(p => p.totalPop, maxPop)}" />
+    <polyline fill="none" stroke="#2b5fa8" stroke-width="1.5" points="${pts(p => p.livingRealms, maxR)}" />
   </svg>
-  <div style="display:flex;justify-content:space-between;font-size:10px;opacity:.7">
+  <div style="display:flex;justify-content:space-between;font-size:10px;opacity:.8">
     <span>Yr ${history[0].year}</span>
-    <span style="color:#5ec289">Pop (max ${maxPop.toFixed(0)})</span>
-    <span style="color:#6aa5f8">Realms (max ${maxR})</span>
+    <span style="color:#2c7a4b">Pop (max ${maxPop.toFixed(0)})</span>
+    <span style="color:#2b5fa8">Realms (max ${maxR})</span>
     <span>Yr ${history[history.length - 1].year}</span>
   </div>`;
 }
@@ -176,55 +186,63 @@ function render(): void {
   if (!rootEl) return;
   const s = lastSummary;
   if (!s) {
-    rootEl.innerHTML = `<div style="padding:8px">Initializing living world worker…</div>`;
+    rootEl.innerHTML = `<div style="padding:8px">Initializing living world worker...</div>`;
     return;
   }
+
+  const active = document.activeElement as HTMLInputElement | null;
+  const keepFilterFocus = active?.dataset?.role === "filter";
+  const caret = keepFilterFocus ? active.selectionStart : null;
+  const prevRealmsScroll = rootEl.querySelector<HTMLElement>('[data-scroll="realms"]')?.scrollTop ?? 0;
+  const prevChronScroll = rootEl.querySelector<HTMLElement>('[data-scroll="chronicle"]')?.scrollTop ?? 0;
 
   const events = s.recentEvents.filter(
     e => !filterText || e.text.toLowerCase().includes(filterText) || e.kind.toLowerCase().includes(filterText)
   );
+  const btnStyle = (activeBtn: boolean) =>
+    activeBtn
+      ? "background-color:var(--header,#5d4651);color:#fff;border:1px solid var(--dark-solid,#5d4651);font-weight:bold;padding:2px 6px"
+      : "background-color:var(--bg-main,#f6f6f6);color:#333;border:1px solid var(--dark-solid,#5d4651);padding:2px 6px";
 
   rootEl.innerHTML = /* html */ `
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:12px">
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;color:#333">
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
         <strong>Year ${s.year}</strong> (d${s.dayOfYear})
-        <span style="margin-left:auto;display:flex;gap:3px">
+        <span style="margin-left:auto;display:flex;gap:2px;flex-wrap:wrap">
           ${([0, 1, 5, 20, 100] as SimSpeed[])
             .map(
               sp =>
-                `<button data-speed="${sp}" style="font-weight:${s.speed === sp ? 700 : 400}">${sp === 0 ? "Pause" : `${sp}×`}</button>`
+                `<button data-speed="${sp}" style="${btnStyle(s.speed === sp)}">${sp === 0 ? "Pause" : `${sp}×`}</button>`
             )
             .join("")}
-          <button data-step="30">+1m</button>
-          <button data-step="365">+1y</button>
-          <button data-step="3650">+10y</button>
+          <button data-step="30" style="${btnStyle(false)}">+1m</button>
+          <button data-step="365" style="${btnStyle(false)}">+1y</button>
+          <button data-step="3650" style="${btnStyle(false)}">+10y</button>
         </span>
       </div>
 
-      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <div style="display:flex;gap:3px;align-items:center;flex-wrap:wrap">
         <span>Mode:</span>
         ${(["observer", "sandbox", "ruler"] as SimMode[])
-          .map(m => `<button data-mode="${m}" style="font-weight:${s.mode === m ? 700 : 400}">${m}</button>`)
+          .map(m => `<button data-mode="${m}" style="${btnStyle(s.mode === m)}">${m}</button>`)
           .join("")}
-        <button data-action="export" style="margin-left:auto">Export .sim</button>
-        <button data-action="import">Import .sim</button>
-        <button data-action="reset">Reset</button>
+        <button data-action="export" style="margin-left:auto;${btnStyle(false)}">Export</button>
+        <button data-action="import" style="${btnStyle(false)}">Import</button>
+        <button data-action="reset" style="${btnStyle(false)}">Reset</button>
       </div>
 
-      <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
-        <span style="opacity:.75">Overlay:</span>
+      <div style="display:flex;gap:2px;align-items:center;flex-wrap:wrap">
+        <span>Overlay:</span>
         ${(["none", "race", "resources", "war", "plague", "population"] as SimOverlayMode[])
-          .map(
-            om => `<button data-overlay="${om}" style="font-weight:${overlayMode === om ? 700 : 400}">${om}</button>`
-          )
+          .map(om => `<button data-overlay="${om}" style="${btnStyle(overlayMode === om)}">${om}</button>`)
           .join("")}
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#0002;padding:6px;border-radius:4px">
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--bg-main,#f6f6f6);border:1px solid rgba(0,0,0,.18);padding:5px">
         <div>Pop: <b>${s.totalPop}</b></div>
         <div>Realms: <b>${s.livingRealms}/${s.totalRealms}</b></div>
         <div>Wars: <b>${s.atWarCount}</b></div>
-        <div>Avg Tech: <b>${s.avgTech}</b></div>
+        <div>Tech: <b>${s.avgTech}</b></div>
         <div>Blight: <b>${s.activeBlightCells}</b></div>
         <div>Monsters: <b>${s.monsters}</b></div>
         <div>Artifacts: <b>${s.artifacts}</b></div>
@@ -233,26 +251,26 @@ function render(): void {
 
       ${renderChart(s.history)}
 
-      <div style="display:flex;gap:4px;flex-wrap:wrap">
-        <span style="opacity:.75;align-self:center">God Tools:</span>
-        <button data-god="wildfire">Wildfire</button>
-        <button data-god="drought">Drought</button>
-        <button data-god="flood">Flood</button>
-        <button data-god="quake">Quake</button>
-        <button data-god="volcano">Volcano</button>
-        <button data-god="blight">Blight</button>
-        <button data-god="dragon">Dragon</button>
-        <button data-god="sloth_wraith">Sloth-Wraith</button>
-        <button data-god="quest">Quest</button>
+      <div style="display:flex;gap:2px;flex-wrap:wrap;align-items:center">
+        <span>God Tools:</span>
+        <button data-god="wildfire" style="${btnStyle(false)}">Wildfire</button>
+        <button data-god="drought" style="${btnStyle(false)}">Drought</button>
+        <button data-god="flood" style="${btnStyle(false)}">Flood</button>
+        <button data-god="quake" style="${btnStyle(false)}">Quake</button>
+        <button data-god="volcano" style="${btnStyle(false)}">Volcano</button>
+        <button data-god="blight" style="${btnStyle(false)}">Blight</button>
+        <button data-god="dragon" style="${btnStyle(false)}">Dragon</button>
+        <button data-god="sloth_wraith" style="${btnStyle(false)}">Wraith</button>
+        <button data-god="quest" style="${btnStyle(false)}">Quest</button>
       </div>
 
       <div>
-        <div style="font-weight:600;margin-bottom:2px">Top Realms & AI Inspector ("Why did they do that?")</div>
-        <div style="max-height:140px;overflow:auto;display:flex;flex-direction:column;gap:4px">
+        <div style="font-weight:bold;margin-bottom:2px">Top Realms</div>
+        <div data-scroll="realms" style="max-height:140px;overflow:auto;display:flex;flex-direction:column;gap:3px">
           ${s.topRealms
             .map(
-              r => `<div style="border:1px solid #8883;padding:4px 6px;border-radius:3px">
-                <div><b>${r.name}</b> · <i>${r.stance}</i> · ${r.cells} cells · Tech ${r.techLevel} · Stab ${r.stability}${r.atWar ? " · ⚔" : ""}</div>
+              r => `<div style="background:var(--bg-main,#f6f6f6);border:1px solid rgba(0,0,0,.18);padding:4px 6px">
+                <div><b>${r.name}</b> · <i>${r.stance}</i> · ${r.cells} cells · Tech ${r.techLevel} · Stab ${r.stability}${r.atWar ? " [War]" : ""}</div>
                 <div style="font-size:10px;opacity:.8">${r.decision}</div>
               </div>`
             )
@@ -262,15 +280,31 @@ function render(): void {
 
       <div>
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:2px">
-          <span style="font-weight:600">Chronicle</span>
-          <input data-role="filter" placeholder="Search events…" value="${filterText}" style="flex:1;font-size:11px;padding:2px 4px" />
+          <span style="font-weight:bold">Chronicle</span>
+          <input data-role="filter" placeholder="Search events..." value="${filterText}" style="flex:1;font-size:11px;padding:2px 4px" />
         </div>
-        <div style="max-height:110px;overflow:auto;font-size:11px;background:#0002;padding:4px 6px;border-radius:3px">
+        <div data-scroll="chronicle" style="max-height:110px;overflow:auto;font-size:11px;background:var(--bg-main,#f6f6f6);border:1px solid rgba(0,0,0,.18);padding:4px 6px">
           ${events.map(e => `<div><b>Yr ${e.year}</b> [${e.kind}] ${e.text}</div>`).join("") || "<i>No matching events</i>"}
         </div>
       </div>
     </div>
   `;
+
+  if (prevRealmsScroll) {
+    const rEl = rootEl.querySelector<HTMLElement>('[data-scroll="realms"]');
+    if (rEl) rEl.scrollTop = prevRealmsScroll;
+  }
+  if (prevChronScroll) {
+    const cEl = rootEl.querySelector<HTMLElement>('[data-scroll="chronicle"]');
+    if (cEl) cEl.scrollTop = prevChronScroll;
+  }
+  if (keepFilterFocus) {
+    const input = rootEl.querySelector<HTMLInputElement>('input[data-role="filter"]');
+    if (input) {
+      input.focus();
+      if (caret !== null) input.setSelectionRange(caret, caret);
+    }
+  }
 }
 
 function importSnapshot(): void {
@@ -301,7 +335,7 @@ function wireEvents(el: HTMLElement): void {
     else if (btn.dataset.mode !== undefined) send({ type: "setMode", mode: btn.dataset.mode as SimMode });
     else if (btn.dataset.overlay !== undefined) {
       overlayMode = btn.dataset.overlay as SimOverlayMode;
-      render();
+      scheduleRender(true);
       if (overlayMode === "none") removeOverlayCanvas();
       else send({ type: "overlay" });
     } else if (btn.dataset.action === "export") send({ type: "worldSnapshot" });
@@ -321,7 +355,7 @@ function wireEvents(el: HTMLElement): void {
     const input = ev.target as HTMLInputElement;
     if (input.dataset.role === "filter") {
       filterText = input.value.toLowerCase();
-      render();
+      scheduleRender(true);
     }
   };
 }
@@ -336,12 +370,16 @@ function open(): void {
   }
   rootEl = container;
   wireEvents(container);
-  render();
+  scheduleRender(true);
 
   Dialog.open(DIALOG_ID, {
     title: "Living World Simulator",
     width: "34em",
     onClose: () => {
+      if (pendingTimer !== null) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
       send({ type: "setSpeed", speed: 0 });
       removeOverlayCanvas();
       overlayMode = "none";

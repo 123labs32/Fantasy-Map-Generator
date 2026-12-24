@@ -3,14 +3,35 @@ import type { SimSpeed } from "@/model/sim/sim-types";
 import { SimWorld } from "@/model/sim/sim-world";
 import type { SimWorkerIn, SimWorkerOut } from "./sim-protocol";
 
-const TICK_INTERVAL_MS = 50; // 20 Hz max UI diff rate while running
+const TICK_INTERVAL_MS = 100; // 10 Hz max UI diff rate while running (smooth & mobile-friendly)
 
 let engine: SimEngine | null = null;
 let world: SimWorld | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 
-function post(msg: SimWorkerOut): void {
-  self.postMessage(msg);
+function post(msg: SimWorkerOut, transfer?: Transferable[]): void {
+  if (transfer?.length) self.postMessage(msg, { transfer });
+  else self.postMessage(msg);
+}
+
+function sendOverlay(): void {
+  if (!world) {
+    post({ type: "error", message: "SimWorld not initialized" });
+    return;
+  }
+  const dominantPeople = new Uint16Array(world.cells.dominantPeople);
+  const soilFertility = new Uint8Array(world.cells.soilFertility);
+  const plagueLoad = new Uint8Array(world.cells.plagueLoad);
+  const devastation = new Uint8Array(world.cells.devastation);
+  const cellPop = new Float32Array(world.demographics.cellPop);
+  const version = world.getSummary().overlayVersion;
+  post(
+    {
+      type: "overlay",
+      arrays: { dominantPeople, soilFertility, plagueLoad, devastation, cellPop, version }
+    },
+    [dominantPeople.buffer, soilFertility.buffer, plagueLoad.buffer, devastation.buffer, cellPop.buffer]
+  );
 }
 
 function stopLoop(): void {
@@ -53,14 +74,14 @@ self.onmessage = (event: MessageEvent<SimWorkerIn>) => {
         world = new SimWorld(
           w.seed,
           {
-            heights: Uint8Array.from(w.heights),
-            rivers: Uint16Array.from(w.rivers),
-            flux: Uint16Array.from(w.flux),
-            temps: Int8Array.from(w.temps),
-            precs: Uint8Array.from(w.precs),
+            heights: w.heights instanceof Uint8Array ? w.heights : Uint8Array.from(w.heights),
+            rivers: w.rivers instanceof Uint16Array ? w.rivers : Uint16Array.from(w.rivers),
+            flux: w.flux instanceof Uint16Array ? w.flux : Uint16Array.from(w.flux),
+            temps: w.temps instanceof Int8Array ? w.temps : Int8Array.from(w.temps),
+            precs: w.precs instanceof Uint8Array ? w.precs : Uint8Array.from(w.precs),
             neighbors: w.neighbors
           },
-          Float32Array.from(w.initialPop),
+          w.initialPop instanceof Float32Array ? w.initialPop : Float32Array.from(w.initialPop),
           w.realms,
           w.settlements,
           w.startYear
@@ -102,17 +123,7 @@ self.onmessage = (event: MessageEvent<SimWorkerIn>) => {
         post({ type: "summary", summary: world.getSummary() });
         break;
       case "overlay":
-        if (!world) return post({ type: "error", message: "SimWorld not initialized" });
-        post({
-          type: "overlay",
-          arrays: {
-            dominantPeople: new Uint16Array(world.cells.dominantPeople),
-            soilFertility: new Uint8Array(world.cells.soilFertility),
-            plagueLoad: new Uint8Array(world.cells.plagueLoad),
-            devastation: new Uint8Array(world.cells.devastation),
-            cellPop: new Float32Array(world.demographics.cellPop)
-          }
-        });
+        sendOverlay();
         break;
       case "snapshot": {
         const eng = activeEngine();

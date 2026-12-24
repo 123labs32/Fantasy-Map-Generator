@@ -28,7 +28,22 @@ const PEOPLE_COLORS: Record<number, string> = {
   14: "rgba(150, 115, 70, 0.52)" // Skin-changers
 };
 
-/** Draw a lightweight, read-only Canvas 2D simulation overlay; returns cell count drawn */
+// Precomputed 8-bucket palettes eliminate thousands of per-cell string allocations & fillStyle switches
+const SOIL_BUCKETS = Array.from(
+  { length: 8 },
+  (_, i) => `rgba(56, ${100 + i * 17}, 58, ${(0.16 + i * 0.09).toFixed(2)})`
+);
+const WAR_BUCKETS = Array.from(
+  { length: 8 },
+  (_, i) => `rgba(220, ${Math.max(20, 110 - i * 13)}, 30, ${(0.18 + i * 0.09).toFixed(2)})`
+);
+const PLAGUE_BUCKETS = Array.from({ length: 8 }, (_, i) => `rgba(145, 45, 190, ${(0.22 + i * 0.09).toFixed(2)})`);
+const POP_BUCKETS = Array.from({ length: 8 }, (_, i) => `rgba(245, 200, 66, ${(0.16 + i * 0.09).toFixed(2)})`);
+
+/**
+ * Draw a fast, batched Canvas 2D simulation overlay using color-bucketed paths.
+ * Executes ~8–14 GPU fills instead of 10,000 individual beginPath()/fill() calls.
+ */
 export function drawSimOverlay(
   canvas: HTMLCanvasElement,
   data: SimOverlayData,
@@ -46,6 +61,16 @@ export function drawSimOverlay(
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (data.mode === "none") return 0;
 
+  const buckets = new Map<string, number[]>();
+  const push = (color: string, idx: number) => {
+    let list = buckets.get(color);
+    if (!list) {
+      list = [];
+      buckets.set(color, list);
+    }
+    list.push(idx);
+  };
+
   let drawn = 0;
   for (let i = 0; i < data.points.length; i++) {
     if ((data.heights[i] ?? 0) < 20) continue;
@@ -59,36 +84,41 @@ export function drawSimOverlay(
       }
       case "resources": {
         const soil = data.soilFertility?.[i] ?? 0;
-        if (soil > 5) color = `rgba(60, ${Math.min(220, 80 + soil)}, 60, ${(soil / 160).toFixed(2)})`;
+        if (soil > 5) color = SOIL_BUCKETS[Math.min(7, soil >> 4)];
         break;
       }
       case "war": {
         const dev = data.devastation?.[i] ?? 0;
-        if (dev > 5) color = `rgba(220, ${Math.max(20, 110 - dev)}, 30, ${Math.min(0.8, dev / 100).toFixed(2)})`;
+        if (dev > 5) color = WAR_BUCKETS[Math.min(7, dev >> 4)];
         break;
       }
       case "plague": {
         const load = data.plagueLoad?.[i] ?? 0;
-        if (load > 0) color = `rgba(145, 45, 190, ${Math.min(0.85, 0.25 + load / 120).toFixed(2)})`;
+        if (load > 0) color = PLAGUE_BUCKETS[Math.min(7, load >> 4)];
         break;
       }
       case "population": {
         const pop = data.cellPop?.[i] ?? 0;
-        if (pop > 0.2) {
-          const alpha = Math.min(0.8, 0.15 + Math.log10(pop + 1) * 0.45);
-          color = `rgba(245, 200, 66, ${alpha.toFixed(2)})`;
-        }
+        if (pop > 0.2) color = POP_BUCKETS[Math.min(7, Math.floor(Math.log10(pop + 1) * 4))];
         break;
       }
     }
 
     if (!color) continue;
-    const [x, y] = data.points[i];
+    push(color, i);
+    drawn++;
+  }
+
+  const tau = Math.PI * 2;
+  for (const [color, indices] of buckets) {
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    for (let k = 0; k < indices.length; k++) {
+      const [x, y] = data.points[indices[k]];
+      ctx.moveTo(x + radius, y);
+      ctx.arc(x, y, radius, 0, tau);
+    }
     ctx.fill();
-    drawn++;
   }
 
   return drawn;
