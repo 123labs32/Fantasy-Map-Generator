@@ -40,12 +40,7 @@ export interface SpyMissionResult {
 }
 
 /** Self-replicating contagion / Smatter equivalent (Shadow-Spore blight) */
-export function tickBlightMonthly(
-  cells: WorldCellsSim,
-  geo: WorldGeoInput,
-  rng: SimRng,
-  scratch?: Uint8Array
-): number {
+export function tickBlightMonthly(cells: WorldCellsSim, geo: WorldGeoInput, rng: SimRng, scratch?: Uint8Array): number {
   let active = 0;
   const loadArr = cells.plagueLoad;
   const next = scratch && scratch.length === loadArr.length ? scratch : new Uint8Array(loadArr.length);

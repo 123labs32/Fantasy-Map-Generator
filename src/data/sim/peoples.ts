@@ -108,7 +108,16 @@ export const DEFAULT_PEOPLES: readonly PeopleDef[] = [
     preferredTemp: [6, 22],
     preferredMoisture: [9, 25],
     skills: { farming: 0.9, mining: 0.7, forestry: 1.6, craft: 1.4, war: 1.1, lore: 1.6, seafaring: 1.4, stealth: 1.4 },
-    values: { honor: 0.75, wealth: 0.35, kin: 0.7, lore: 0.9, dominion: 0.25, craft: 0.8, nature: 0.95, survival: 0.55 },
+    values: {
+      honor: 0.75,
+      wealth: 0.35,
+      kin: 0.7,
+      lore: 0.9,
+      dominion: 0.25,
+      craft: 0.8,
+      nature: 0.95,
+      survival: 0.55
+    },
     architecture: "living_wood",
     techAffinity: 1.25
   },
@@ -152,7 +161,16 @@ export const DEFAULT_PEOPLES: readonly PeopleDef[] = [
     preferredTemp: [8, 20],
     preferredMoisture: [8, 18],
     skills: { farming: 1.6, mining: 0.6, forestry: 1.0, craft: 1.0, war: 0.5, lore: 0.8, seafaring: 0.4, stealth: 1.6 },
-    values: { honor: 0.6, wealth: 0.45, kin: 0.95, lore: 0.45, dominion: 0.05, craft: 0.65, nature: 0.8, survival: 0.8 },
+    values: {
+      honor: 0.6,
+      wealth: 0.45,
+      kin: 0.95,
+      lore: 0.45,
+      dominion: 0.05,
+      craft: 0.65,
+      nature: 0.8,
+      survival: 0.8
+    },
     architecture: "hill_hole",
     techAffinity: 0.75
   },
@@ -218,7 +236,16 @@ export const DEFAULT_PEOPLES: readonly PeopleDef[] = [
     preferredTemp: [0, 30],
     preferredMoisture: [2, 18],
     skills: { farming: 0.6, mining: 1.1, forestry: 0.7, craft: 1.2, war: 1.5, lore: 0.6, seafaring: 0.5, stealth: 0.7 },
-    values: { honor: 0.45, wealth: 0.45, kin: 0.5, lore: 0.3, dominion: 0.95, craft: 0.75, nature: 0.15, survival: 0.75 },
+    values: {
+      honor: 0.45,
+      wealth: 0.45,
+      kin: 0.5,
+      lore: 0.3,
+      dominion: 0.95,
+      craft: 0.75,
+      nature: 0.15,
+      survival: 0.75
+    },
     architecture: "stone_keep",
     techAffinity: 0.9
   },
@@ -240,7 +267,16 @@ export const DEFAULT_PEOPLES: readonly PeopleDef[] = [
     preferredTemp: [-4, 22],
     preferredMoisture: [2, 18],
     skills: { farming: 0.4, mining: 1.4, forestry: 0.6, craft: 1.1, war: 0.9, lore: 0.5, seafaring: 0.3, stealth: 1.5 },
-    values: { honor: 0.15, wealth: 0.75, kin: 0.4, lore: 0.3, dominion: 0.65, craft: 0.65, nature: 0.15, survival: 0.95 },
+    values: {
+      honor: 0.15,
+      wealth: 0.75,
+      kin: 0.4,
+      lore: 0.3,
+      dominion: 0.65,
+      craft: 0.65,
+      nature: 0.15,
+      survival: 0.95
+    },
     architecture: "cavern",
     techAffinity: 0.8
   },
@@ -327,7 +363,16 @@ export const DEFAULT_PEOPLES: readonly PeopleDef[] = [
     elevationRange: [20, 58],
     preferredTemp: [6, 24],
     preferredMoisture: [7, 24],
-    skills: { farming: 1.0, mining: 0.8, forestry: 1.2, craft: 1.25, war: 1.15, lore: 1.4, seafaring: 1.35, stealth: 1.15 },
+    skills: {
+      farming: 1.0,
+      mining: 0.8,
+      forestry: 1.2,
+      craft: 1.25,
+      war: 1.15,
+      lore: 1.4,
+      seafaring: 1.35,
+      stealth: 1.15
+    },
     values: { honor: 0.7, wealth: 0.5, kin: 0.65, lore: 0.8, dominion: 0.4, craft: 0.7, nature: 0.7, survival: 0.65 },
     architecture: "stone_keep",
     techAffinity: 1.2
