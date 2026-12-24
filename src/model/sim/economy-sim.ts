@@ -98,7 +98,8 @@ export function tickSettlementMonthly(
   // 1. Harvest strictly bounded by real cell reserves (conservation invariant)
   const farmLevel = settlement.buildings.find(b => b.type === "farms")?.level ?? 0;
   const mineLevel = settlement.buildings.find(b => b.type === "mines")?.level ?? 0;
-  const farmOutput = Math.min(cells.soilFertility[c], 4 + farmLevel * 5) * (people?.skills.farming ?? 1) * Math.max(0.4, pop * 0.4);
+  const farmOutput =
+    Math.min(cells.soilFertility[c], 4 + farmLevel * 5) * (people?.skills.farming ?? 1) * Math.max(0.4, pop * 0.4);
   const harvested = harvestCellResources(cells, c, {
     forest: Math.min(4, Math.ceil(pop * 0.5)),
     stone: 2 + mineLevel * 2,
@@ -176,7 +177,12 @@ export function tickSettlementMonthly(
 }
 
 /** Reoccupy a ruined settlement by a new people */
-export function reoccupySettlement(settlement: SettlementSim, newPeopleId: number, newStateId: number, pop: number): void {
+export function reoccupySettlement(
+  settlement: SettlementSim,
+  newPeopleId: number,
+  newStateId: number,
+  pop: number
+): void {
   settlement.ruined = false;
   settlement.peopleId = newPeopleId;
   settlement.stateId = newStateId;

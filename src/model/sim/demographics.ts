@@ -11,7 +11,14 @@ const LAND_HEIGHT = 20;
 const MAX_CELL_POP = 120; // hard carrying-capacity ceiling to prevent explosions
 
 /** Score how habitable a cell is for a given people (0.05..1.5) */
-export function habitatSuitability(people: PeopleDef, h: number, temp: number, prec: number, soil: number, water: number): number {
+export function habitatSuitability(
+  people: PeopleDef,
+  h: number,
+  temp: number,
+  prec: number,
+  soil: number,
+  water: number
+): number {
   if (h < LAND_HEIGHT) return 0;
   const [minH, maxH] = people.elevationRange;
   const [minT, maxT] = people.preferredTemp;
@@ -45,7 +52,14 @@ export function createDemographicsState(
 
     for (const p of candidates) {
       const s =
-        habitatSuitability(p, geo.heights[i], geo.temps[i] ?? 10, geo.precs[i] ?? 8, cells.soilFertility[i], cells.freshWater[i]) *
+        habitatSuitability(
+          p,
+          geo.heights[i],
+          geo.temps[i] ?? 10,
+          geo.precs[i] ?? 8,
+          cells.soilFertility[i],
+          cells.freshWater[i]
+        ) *
         (0.75 + rng.next("demographics") * 0.5);
       if (s > bestScore) {
         bestScore = s;
@@ -63,12 +77,7 @@ export function createDemographicsState(
 }
 
 /** Yearly demographic update: logistic births/deaths bounded by carrying capacity + migration toward better neighbors */
-export function tickDemographics(
-  demo: DemographicsState,
-  cells: WorldCellsSim,
-  geo: WorldGeoInput,
-  rng: SimRng
-): void {
+export function tickDemographics(demo: DemographicsState, cells: WorldCellsSim, geo: WorldGeoInput, rng: SimRng): void {
   const nextPop = new Float32Array(demo.cellPop);
   const totals: Record<number, number> = {};
 
@@ -99,7 +108,12 @@ export function tickDemographics(
     // Small migration push when overcrowded or devastated
     if ((pop > carryingCap * 0.9 || cells.devastation[i] > 50) && geo.neighbors[i]?.length) {
       const target = rng.pick("demographics", geo.neighbors[i]);
-      if (target >= 0 && target < cells.count && geo.heights[target] >= LAND_HEIGHT && cells.devastation[target] < cells.devastation[i] + 10) {
+      if (
+        target >= 0 &&
+        target < cells.count &&
+        geo.heights[target] >= LAND_HEIGHT &&
+        cells.devastation[target] < cells.devastation[i] + 10
+      ) {
         const move = Math.min(updated * 0.06, 0.8);
         updated -= move;
         nextPop[target] += move;

@@ -24,7 +24,12 @@ function baseCtx(overrides: Partial<AiContext> = {}): AiContext {
 describe("Utility AI, GOAP & Inspector (M4)", () => {
   it("prioritizes survival when starving regardless of people archetype", () => {
     const orcValues = DEFAULT_PEOPLES.find(p => p.key === "orcs")!.values;
-    const d = chooseGoal(baseCtx({ values: orcValues, needs: { food: 0.05, safety: 0.8, wealth: 0.8, prestige: 0.8, lore: 0.5, kin: 0.5 } }));
+    const d = chooseGoal(
+      baseCtx({
+        values: orcValues,
+        needs: { food: 0.05, safety: 0.8, wealth: 0.8, prestige: 0.8, lore: 0.5, kin: 0.5 }
+      })
+    );
     expect(d.goal).toBe("farm_and_feed");
     expect(d.plan.length).toBeGreaterThan(0);
   });

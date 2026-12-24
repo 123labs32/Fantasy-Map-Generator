@@ -99,8 +99,15 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 export function chooseGoal(ctx: AiContext): DecisionRecord {
   const candidates: { goal: AiGoalId; score: number; factors: DecisionFactor[] }[] = [];
   const push = (goal: AiGoalId, factors: DecisionFactor[]) => {
-    const score = Math.max(0, factors.reduce((s, f) => s + f.weight, 0));
-    candidates.push({ goal, score, factors: factors.filter(f => Math.abs(f.weight) > 0.01).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)) });
+    const score = Math.max(
+      0,
+      factors.reduce((s, f) => s + f.weight, 0)
+    );
+    candidates.push({
+      goal,
+      score,
+      factors: factors.filter(f => Math.abs(f.weight) > 0.01).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
+    });
   };
 
   push("farm_and_feed", [

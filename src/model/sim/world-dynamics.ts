@@ -102,7 +102,9 @@ export function createWorldCellsSim(geo: WorldGeoInput, rng: SimRng): WorldCells
     // Ore and stone concentrate in hills and mountains
     const rockFactor = h >= MOUNTAIN_HEIGHT ? 2.4 : h >= 40 ? 1.3 : 0.4;
     cells.stoneReserve[i] = Math.round(200 + rng.next("weather") * 800 * rockFactor);
-    cells.oreReserve[i] = Math.round(rng.chance("weather", h >= 45 ? 0.55 : 0.12) ? (100 + rng.next("weather") * 500) * rockFactor : 0);
+    cells.oreReserve[i] = Math.round(
+      rng.chance("weather", h >= 45 ? 0.55 : 0.12) ? (100 + rng.next("weather") * 500) * rockFactor : 0
+    );
 
     // Rare volcanic vents in high mountains
     if (h >= 78 && rng.chance("disasters", 0.04)) {
@@ -154,7 +156,12 @@ export function tickWorldResources(
     else if (cells.wildlife[i] > wildCap) cells.wildlife[i] = Math.max(wildCap, cells.wildlife[i] - 2);
 
     // Clear short-lived disaster flags & decay devastation
-    cells.disasterMask[i] &= ~(DISASTER_BITS.flood | DISASTER_BITS.wildfire | DISASTER_BITS.quake | DISASTER_BITS.volcano);
+    cells.disasterMask[i] &= ~(
+      DISASTER_BITS.flood |
+      DISASTER_BITS.wildfire |
+      DISASTER_BITS.quake |
+      DISASTER_BITS.volcano
+    );
     if (inDrought && quarter === 0) cells.disasterMask[i] &= ~DISASTER_BITS.drought;
     if (cells.devastation[i] > 0) cells.devastation[i] = Math.max(0, cells.devastation[i] - 2);
   }
