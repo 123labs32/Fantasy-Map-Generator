@@ -6,7 +6,7 @@ const SWITCH_SPACINGS = 4; // loading between land and water at a port, in cell 
 const LANDING_SPACINGS = 40; // loading anywhere else a road meets a river route: taken only when there is no other way
 
 /** A search over the route network; states are `cell * 2`, plus 1 when arriving by water */
-type RouteSearch = { cost: Float64Array; prevCell: Int32Array; prevState: Int32Array };
+type RouteSearch = { cost: Float64Array; prevCell: Int32Array; prevState: Int32Array; queue: FlatQueue };
 
 /** The network as flat arrays: each cell's links from `offsets[cell]`, with their cost and mode */
 type RouteGraph = {
@@ -24,11 +24,11 @@ export class TradeRoutesModule {
   /** Cheapest travel from a cell; with an end cell, stops there and returns its state, else -1 */
   search(startCell: number, endCell = -1, graph = this.buildGraph(), search = this.createSearch()) {
     const { offsets, targets, costs, water, isPort, switchCost, landingCost } = graph;
-    const { cost, prevCell, prevState } = search;
+    const { cost, prevCell, prevState, queue } = search;
     cost.fill(Infinity);
     cost[startCell * 2] = 0;
     cost[startCell * 2 + 1] = 0;
-    const queue = new FlatQueue();
+    queue.clear();
 
     const visit = (from: number, fromState: number, link: number, baseCost: number) => {
       const isWater = water[link] === 1;
@@ -79,7 +79,12 @@ export class TradeRoutesModule {
 
   createSearch(): RouteSearch {
     const states = pack.cells.h.length * 2;
-    return { cost: new Float64Array(states), prevCell: new Int32Array(states), prevState: new Int32Array(states) };
+    return {
+      cost: new Float64Array(states),
+      prevCell: new Int32Array(states),
+      prevState: new Int32Array(states),
+      queue: new FlatQueue()
+    };
   }
 
   /** Each route link's travel cost: its length, a fifth of it on water */

@@ -4,6 +4,7 @@ import type { SimCommand, SimDiff, SimMode, SimSnapshot, SimSpeed, SimState } fr
 
 const DAYS_PER_MONTH = 30;
 const DAYS_PER_QUARTER = 91;
+const EMPTY_COMMANDS: readonly SimCommand[] = Object.freeze([]);
 
 export interface SimTickHooks {
   onDaily?: (state: SimState, rng: SimRng, commands: readonly SimCommand[]) => void;
@@ -70,46 +71,58 @@ export class SimEngine {
       payload
     };
     this.pendingCommands.push(cmd);
-    this.pendingCommands.sort((a, b) => a.day - b.day || a.id - b.id);
+    if (this.pendingCommands.length > 1) {
+      this.pendingCommands.sort((a, b) => a.day - b.day || a.id - b.id);
+    }
     return cmd;
   }
 
   /** Advance simulation by `days` fixed daily ticks and return a compact diff */
   step(days = 1): SimDiff {
     const count = Math.max(0, Math.trunc(days));
+    const { counters } = this.state;
+    const { onDaily, onMonthly, onQuarterly, onYearly } = this.hooks;
     let appliedCommands = 0;
+    let pendingHead = 0;
 
     for (let i = 0; i < count; i++) {
-      this.state.day++;
-      const day = this.state.day;
+      const day = ++this.state.day;
 
-      const due: SimCommand[] = [];
-      while (this.pendingCommands.length && this.pendingCommands[0].day <= day) {
-        const cmd = this.pendingCommands.shift()!;
-        due.push(cmd);
-        this.commandLog.push(cmd);
-        this.state.counters.commandsApplied++;
-        appliedCommands++;
+      let due: readonly SimCommand[] = EMPTY_COMMANDS;
+      if (pendingHead < this.pendingCommands.length && this.pendingCommands[pendingHead].day <= day) {
+        const list: SimCommand[] = [];
+        while (pendingHead < this.pendingCommands.length && this.pendingCommands[pendingHead].day <= day) {
+          const cmd = this.pendingCommands[pendingHead++];
+          list.push(cmd);
+          this.commandLog.push(cmd);
+          counters.commandsApplied++;
+          appliedCommands++;
+        }
+        due = list;
       }
 
-      this.state.counters.dailyTicks++;
-      this.hooks.onDaily?.(this.state, this.rng, due);
+      counters.dailyTicks++;
+      if (onDaily) onDaily(this.state, this.rng, due);
 
-      if (this.state.counters.monthlyTicks < this.expectedMonths(day)) {
-        this.state.counters.monthlyTicks++;
-        this.hooks.onMonthly?.(this.state, this.rng);
+      if (counters.monthlyTicks < this.expectedMonths(day)) {
+        counters.monthlyTicks++;
+        if (onMonthly) onMonthly(this.state, this.rng);
       }
 
-      if (this.state.counters.quarterlyTicks < this.expectedQuarters(day)) {
-        this.state.counters.quarterlyTicks++;
-        this.hooks.onQuarterly?.(this.state, this.rng);
+      if (counters.quarterlyTicks < this.expectedQuarters(day)) {
+        counters.quarterlyTicks++;
+        if (onQuarterly) onQuarterly(this.state, this.rng);
       }
 
       if (day % YEAR_DAYS === 0) {
-        this.state.counters.yearlyTicks++;
+        counters.yearlyTicks++;
         this.mixChecksum();
-        this.hooks.onYearly?.(this.state, this.rng);
+        if (onYearly) onYearly(this.state, this.rng);
       }
+    }
+
+    if (pendingHead > 0) {
+      this.pendingCommands = pendingHead >= this.pendingCommands.length ? [] : this.pendingCommands.slice(pendingHead);
     }
 
     return this.buildDiff(appliedCommands);

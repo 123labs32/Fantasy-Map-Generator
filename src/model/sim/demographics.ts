@@ -77,8 +77,15 @@ export function createDemographicsState(
 }
 
 /** Yearly demographic update: logistic births/deaths bounded by carrying capacity + migration toward better neighbors */
-export function tickDemographics(demo: DemographicsState, cells: WorldCellsSim, geo: WorldGeoInput, rng: SimRng): void {
-  const nextPop = new Float32Array(demo.cellPop);
+export function tickDemographics(
+  demo: DemographicsState,
+  cells: WorldCellsSim,
+  geo: WorldGeoInput,
+  rng: SimRng,
+  scratch?: Float32Array
+): void {
+  const nextPop = scratch && scratch.length === demo.cellPop.length ? scratch : new Float32Array(demo.cellPop.length);
+  nextPop.set(demo.cellPop);
   const totals: Record<number, number> = {};
 
   for (let i = 0; i < cells.count; i++) {

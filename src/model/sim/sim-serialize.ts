@@ -1,11 +1,17 @@
 import type { WorldCellsSim } from "./world-dynamics";
 
+const BASE64_CHUNK = 8192;
+
 /** Compact base64 serialization for TypedArrays (works in both browser and Node without dependencies) */
 export function encodeTypedArray(arr: ArrayBufferView): string {
   const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
+  if (bytes.length === 0) return "";
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK) {
+    const slice = bytes.subarray(i, Math.min(i + BASE64_CHUNK, bytes.length));
+    chunks.push(String.fromCharCode.apply(null, slice as unknown as number[]));
+  }
+  return btoa(chunks.join(""));
 }
 
 export function decodeUint8Array(encoded: string): Uint8Array {

@@ -40,19 +40,27 @@ export interface SpyMissionResult {
 }
 
 /** Self-replicating contagion / Smatter equivalent (Shadow-Spore blight) */
-export function tickBlightMonthly(cells: WorldCellsSim, geo: WorldGeoInput, rng: SimRng): number {
+export function tickBlightMonthly(
+  cells: WorldCellsSim,
+  geo: WorldGeoInput,
+  rng: SimRng,
+  scratch?: Uint8Array
+): number {
   let active = 0;
-  const next = new Uint8Array(cells.plagueLoad);
+  const loadArr = cells.plagueLoad;
+  const next = scratch && scratch.length === loadArr.length ? scratch : new Uint8Array(loadArr.length);
+  next.set(loadArr);
 
   for (let i = 0; i < cells.count; i++) {
-    const load = cells.plagueLoad[i];
+    const load = loadArr[i];
     if (load === 0) continue;
     active++;
     cells.disasterMask[i] |= DISASTER_BITS.plague;
 
     // Self-replicate & spread to neighboring land cells
-    if (load >= 20 && geo.neighbors[i]?.length && rng.chance("disasters", 0.35)) {
-      const target = rng.pick("disasters", geo.neighbors[i]);
+    const neighbors = geo.neighbors[i];
+    if (load >= 20 && neighbors?.length && rng.chance("disasters", 0.35)) {
+      const target = rng.pick("disasters", neighbors);
       if (target >= 0 && target < cells.count && geo.heights[target] >= 20 && next[target] < 80) {
         next[target] = Math.min(100, next[target] + Math.round(load * 0.4));
       }
@@ -63,7 +71,7 @@ export function tickBlightMonthly(cells: WorldCellsSim, geo: WorldGeoInput, rng:
     if (next[i] === 0) cells.disasterMask[i] &= ~DISASTER_BITS.plague;
   }
 
-  cells.plagueLoad.set(next);
+  if (active > 0) loadArr.set(next);
   return active;
 }
 

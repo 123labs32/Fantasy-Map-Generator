@@ -115,6 +115,9 @@ export class SimWorld {
   history: SimHistoryPoint[] = [];
   private nextIdRef = { value: 100 };
   private quarter = 0;
+  private activeBlightCells = 0;
+  private blightScratch: Uint8Array;
+  private demoScratch: Float32Array;
 
   constructor(
     readonly seed: string,
@@ -131,35 +134,43 @@ export class SimWorld {
     }[],
     startYear = 1000
   ) {
+    this.blightScratch = new Uint8Array(geo.heights.length);
+    this.demoScratch = new Float32Array(geo.heights.length);
     this.engine = new SimEngine(seed, startYear, {
       onDaily: (state, _rng, commands) => {
-        for (const cmd of commands) this.applyCommand(cmd);
-        const questLogs = tickQuests(this.quests, this.realms, this.artifacts, this.cells, 1, this.nextIdRef);
-        for (const text of questLogs) this.logEvent(state.day, "quest", text);
+        if (commands.length) {
+          for (let i = 0; i < commands.length; i++) this.applyCommand(commands[i]);
+        }
+        if (this.quests.length) {
+          const questLogs = tickQuests(this.quests, this.realms, this.artifacts, this.cells, 1, this.nextIdRef);
+          for (let i = 0; i < questLogs.length; i++) this.logEvent(state.day, "quest", questLogs[i]);
+        }
       },
       onMonthly: (state, rng) => {
-        for (const s of this.settlements) {
+        for (let i = 0; i < this.settlements.length; i++) {
+          const s = this.settlements[i];
           const res = tickSettlementMonthly(s, this.cells, this.geo, state.day);
-          for (const built of res.completed) {
-            this.logEvent(state.day, "build", `Settlement #${s.id} completed ${built}`);
+          for (let j = 0; j < res.completed.length; j++) {
+            this.logEvent(state.day, "build", `Settlement #${s.id} completed ${res.completed[j]}`);
           }
         }
-        tickBlightMonthly(this.cells, this.geo, rng);
+        this.activeBlightCells = tickBlightMonthly(this.cells, this.geo, rng, this.blightScratch);
       },
       onQuarterly: (state, rng) => {
         this.quarter = (this.quarter + 1) % 4;
         tickWorldResources(this.cells, this.geo, this.quarter);
         const disasters = rollDisasters(this.cells, this.geo, rng, 2);
-        for (const d of disasters) {
+        for (let i = 0; i < disasters.length; i++) {
+          const d = disasters[i];
           this.logEvent(state.day, "disaster", `${d.kind} struck cell #${d.cell} (${d.affectedCells} cells)`);
         }
-        tickMonsters(this.monsters, this.cells, this.geo, this.realms, rng);
+        if (this.monsters.length) tickMonsters(this.monsters, this.cells, this.geo, this.realms, rng);
         this.runRealmDecisions(state.day);
       },
       onYearly: (state, rng) => {
-        tickDemographics(this.demographics, this.cells, this.geo, rng);
+        tickDemographics(this.demographics, this.cells, this.geo, rng, this.demoScratch);
         const realmNotes = tickRealmsYearly(this.realms, state.day, rng);
-        for (const n of realmNotes) this.logEvent(state.day, n.kind, n.detail);
+        for (let i = 0; i < realmNotes.length; i++) this.logEvent(state.day, realmNotes[i].kind, realmNotes[i].detail);
         tickDynastiesYearly(this.individuals, this.dynasties, this.realms, state.day, rng, this.nextIdRef);
         this.recordHistoryPoint();
       }
@@ -291,8 +302,7 @@ export class SimWorld {
     const state = this.engine.getState();
     const living = this.realms.filter(r => r.alive);
     const totalPop = Object.values(this.demographics.totalByPeople).reduce((a, b) => a + b, 0);
-    let activeBlightCells = 0;
-    for (let i = 0; i < this.cells.count; i++) if (this.cells.plagueLoad[i] > 0) activeBlightCells++;
+    const activeBlightCells = this.activeBlightCells;
     const avgTech = living.length ? living.reduce((s, r) => s + r.techLevel, 0) / living.length : 0;
 
     return {
@@ -462,8 +472,7 @@ export class SimWorld {
     const { year } = this.engine.getDate();
     const living = this.realms.filter(r => r.alive);
     const totalPop = Object.values(this.demographics.totalByPeople).reduce((a, b) => a + b, 0);
-    let activeBlightCells = 0;
-    for (let i = 0; i < this.cells.count; i++) if (this.cells.plagueLoad[i] > 0) activeBlightCells++;
+    const activeBlightCells = this.activeBlightCells;
     const avgTech = living.length ? living.reduce((s, r) => s + r.techLevel, 0) / living.length : 0;
     this.history.push({
       year,

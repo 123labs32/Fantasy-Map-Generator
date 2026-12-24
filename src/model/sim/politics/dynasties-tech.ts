@@ -57,8 +57,15 @@ export function tickDynastiesYearly(
   rng: SimRng,
   nextIdRef: { value: number }
 ): void {
-  // 1. Aging & mortality
-  for (const person of individuals) {
+  const dynastyById = new Map<number, DynastySim>();
+  for (let i = 0; i < dynasties.length; i++) dynastyById.set(dynasties[i].id, dynasties[i]);
+
+  const livingById = new Map<number, IndividualSim>();
+  const livingByRealm = new Map<number, IndividualSim[]>();
+
+  // 1. Aging, mortality, prestige gain & rank climbing in one pass
+  for (let i = 0; i < individuals.length; i++) {
+    const person = individuals[i];
     if (person.deathDay !== 0) continue;
     const people = PEOPLE_BY_ID.get(person.peopleId);
     const ageYears = (day - person.birthDay) / 365;
@@ -66,34 +73,41 @@ export function tickDynastiesYearly(
     const dieChance = ageYears >= lifespan ? 0.45 : ageYears >= lifespan * 0.75 ? 0.06 : 0.008;
     if (rng.chance("demographics", dieChance)) {
       person.deathDay = day;
+      continue;
     }
-  }
 
-  // 2. Prestige gain & rank climbing (clerk → captain → minister)
-  for (const person of individuals) {
-    if (person.deathDay !== 0) continue;
-    if (RANK_LADDER.includes(person.rank) && person.rank !== "ruler") {
-      person.prestige += rng.int("politics", 1, 8);
+    if (person.rank !== "ruler") {
       const idx = RANK_LADDER.indexOf(person.rank);
-      if (idx < 3 && person.prestige > (idx + 1) * 40) {
-        person.rank = RANK_LADDER[idx + 1];
+      if (idx >= 0) {
+        person.prestige += rng.int("politics", 1, 8);
+        if (idx < 3 && person.prestige > (idx + 1) * 40) {
+          person.rank = RANK_LADDER[idx + 1];
+        }
       }
     }
-    const dyn = dynasties.find(d => d.id === person.dynastyId);
+    const dyn = dynastyById.get(person.dynastyId);
     if (dyn) dyn.prestige += person.rank === "ruler" ? 5 : 1;
+
+    livingById.set(person.id, person);
+    let bucket = livingByRealm.get(person.realmId);
+    if (!bucket) {
+      bucket = [];
+      livingByRealm.set(person.realmId, bucket);
+    }
+    bucket.push(person);
   }
 
-  // 3. Ensure every living realm has a living ruler (spawn heir if lineage ran empty)
-  for (const realm of realms) {
-    if (!realm.alive) continue;
-    const current = individuals.find(p => p.id === realm.rulerId && p.deathDay === 0);
-    if (current) continue;
+  // 2. Ensure every living realm has a living ruler (O(1) lookup)
+  for (let i = 0; i < realms.length; i++) {
+    const realm = realms[i];
+    if (!realm.alive || livingById.has(realm.rulerId)) continue;
 
-    const candidates = individuals
-      .filter(p => p.deathDay === 0 && p.realmId === realm.id)
-      .sort((a, b) => b.prestige - a.prestige);
-
-    let heir = candidates.find(c => c.dynastyId === realm.dynastyId) ?? candidates[0];
+    const candidates = livingByRealm.get(realm.id);
+    let heir: IndividualSim | undefined;
+    if (candidates?.length) {
+      candidates.sort((a, b) => b.prestige - a.prestige);
+      heir = candidates.find(c => c.dynastyId === realm.dynastyId) ?? candidates[0];
+    }
     if (!heir) {
       const id = nextIdRef.value++;
       heir = {
@@ -110,6 +124,7 @@ export function tickDynastiesYearly(
         traits: [rng.pick("names", ALL_TRAITS)]
       };
       individuals.push(heir);
+      livingById.set(heir.id, heir);
     }
     heir.rank = "ruler";
     realm.rulerId = heir.id;
