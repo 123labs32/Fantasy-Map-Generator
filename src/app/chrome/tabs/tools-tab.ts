@@ -28,6 +28,9 @@ const TEMPLATE = /* html */ `
     <button id="openLivingWorldButton" data-tip="${t("Living World Simulator")}">
       ${t("Living World")}
     </button>
+    <button id="openLivingGlobeButton" data-tip="${t("Living Globe (3D Planet)")}">
+      ${t("Living Globe")}
+    </button>
     <button id="editCulturesButton" data-tip="${t("Cultures Editor")}" data-shortcut="Shift + C">
       ${t("Cultures")}
     </button>

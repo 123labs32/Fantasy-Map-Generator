@@ -889,12 +889,9 @@ async function update3dTexture() {
 }
 
 async function newGlobe(canvas: HTMLCanvasElement) {
-  // scene
+  // scene (offline deep-space background; avoids external CORS/network failures)
   scene = new THREE.Scene();
-  scene.background = new THREE.TextureLoader().load(
-    "https://i0.wp.com/azgaar.files.wordpress.com/2019/10/stars-1.png",
-    render
-  );
+  scene.background = new THREE.Color(0x03050a);
 
   // Renderer
   Renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });

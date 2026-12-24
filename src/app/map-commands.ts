@@ -275,6 +275,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     run: () => Controllers.SimHud.open()
   },
   {
+    id: "openLivingGlobeButton",
+    name: t("Living Globe (3D Planet)"),
+    link: true,
+    aliases: "globe planet 3d sphere world simulator atmosphere clouds",
+    run: () => Controllers.GlobeView.open()
+  },
+  {
     id: "editNotesButton",
     name: t("Notes Editor"),
     link: true,

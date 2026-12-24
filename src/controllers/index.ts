@@ -34,6 +34,7 @@ export const Controllers = createRegistry(
     GoodsEditor: () => import("@/controllers/economy/goods/goods-editor").then(m => m.GoodsEditor),
     KoppenOverview: () => import("@/controllers/physical/climate/koppen-overview").then(m => m.KoppenOverview),
     FeaturesOverview: () => import("@/controllers/physical/features-overview").then(m => m.FeaturesOverview),
+    GlobeView: () => import("@/controllers/sim/globe-view").then(m => m.GlobeView),
     HeightmapEditor: () => import("@/controllers/physical/heightmap-editor").then(m => m.HeightmapEditor),
     HeightmapSelection: () => import("@/controllers/physical/heightmap-selection").then(m => m.HeightmapSelection),
     Assistant: () => import("@/controllers/assistant").then(m => m.Assistant),
