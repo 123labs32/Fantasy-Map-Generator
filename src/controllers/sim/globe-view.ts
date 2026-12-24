@@ -484,7 +484,8 @@ function open(): void {
 
   root = document.createElement("div");
   root.id = ROOT_ID;
-  root.style.cssText = "position:fixed;inset:0;z-index:900;background:#02040a;color:#eef3ff;font-family:system-ui,sans-serif";
+  root.style.cssText =
+    "position:fixed;inset:0;z-index:900;background:#02040a;color:#eef3ff;font-family:system-ui,sans-serif";
   root.innerHTML = /* html */ `
     <style>
       .lg-glass { background: rgba(10, 16, 28, 0.72); backdrop-filter: blur(12px); border: 1px solid rgba(160, 200, 255, 0.22); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.45); }

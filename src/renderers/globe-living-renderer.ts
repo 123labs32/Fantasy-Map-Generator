@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
-  DEFAULT_AXIAL_TILT_DEG,
   cartesianToLatLon,
+  DEFAULT_AXIAL_TILT_DEG,
   solarDeclinationDeg,
   sunDirectionVector
 } from "@/model/sim/globe-physics";
@@ -285,7 +285,13 @@ function createStarfield(count = 3500): THREE.Points {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, opacity: 0.92, depthWrite: false });
+  const mat = new THREE.PointsMaterial({
+    size: 0.16,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false
+  });
   return new THREE.Points(geo, mat);
 }
 
@@ -340,12 +346,7 @@ export class LivingGlobeRenderer {
     this.controls.autoRotateSpeed = 0.45;
 
     // Terrain DataTexture
-    this.terrainTex = new THREE.DataTexture(
-      config.terrainRGBA,
-      config.dataWidth,
-      config.dataHeight,
-      THREE.RGBAFormat
-    );
+    this.terrainTex = new THREE.DataTexture(config.terrainRGBA, config.dataWidth, config.dataHeight, THREE.RGBAFormat);
     this.terrainTex.wrapS = THREE.RepeatWrapping;
     this.terrainTex.wrapT = THREE.ClampToEdgeWrapping;
     this.terrainTex.magFilter = THREE.LinearFilter;
