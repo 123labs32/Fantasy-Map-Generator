@@ -1,0 +1,94 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/living-world-sim
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Build web app (relative paths, no web-only tags)
+        run: |
+          npx tsc --noEmit
+          npx vite build --mode electron
+
+      - name: Install Capacitor CLI & Android platform (CI-only, keeps package.json clean)
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Generate Capacitor config & Android project
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "io.livingworld.simulator",
+            "appName": "Living Fantasy World Simulator",
+            "webDir": "dist-electron/renderer",
+            "server": {
+              "androidScheme": "https"
+            },
+            "android": {
+              "allowMixedContent": false,
+              "webContentsDebuggingEnabled": true
+            }
+          }
+          EOF
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Ensure WebGL / Hardware Acceleration enabled in AndroidManifest
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text()
+          if "android:hardwareAccelerated" not in text:
+              text = text.replace("<application", '<application android:hardwareAccelerated="true"', 1)
+          manifest.write_text(text)
+          PY
+
+      - name: Build debug APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK for download
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Living-Fantasy-World-Simulator-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Living-Fantasy-World-Simulator-APK
+          path: Living-Fantasy-World-Simulator-debug.apk
+          retention-days: 30
