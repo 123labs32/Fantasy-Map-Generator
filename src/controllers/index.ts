@@ -89,6 +89,7 @@ export const Controllers = createRegistry(
     RouteEditor: () => import("@/controllers/economy/routes/route-editor").then(m => m.RouteEditor),
     RouteGroupsEditor: () => import("@/controllers/economy/routes/route-groups-editor").then(m => m.RouteGroupsEditor),
     RoutesOverview: () => import("@/controllers/economy/routes/routes-overview").then(m => m.RoutesOverview),
+    SimHud: () => import("@/controllers/sim/sim-hud").then(m => m.SimHud),
     StabilityOverview: () => import("@/controllers/political/stability-overview").then(m => m.StabilityOverview),
     StateBudgetEditor: () =>
       import("@/controllers/economy/entities/state-budget-editor").then(m => m.StateBudgetEditor),
